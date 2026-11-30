@@ -145,9 +145,9 @@ function New-CippExtAlert {
                 }
             }
             'Autotask' {
-                # Fulcra custom extension (migration plan 01). One new ticket per alert. The
-                # ticket reference and consolidation fields on the alert are HaloPSA features and
-                # are not read here (D-026).
+                # Fulcra custom extension (migration plan 01). Repeats consolidate onto the open
+                # ticket when ConsolidateTickets is on. The ticket reference fields are HaloPSA
+                # features and are not read here (D-026).
                 if ($Configuration.Autotask.Enabled) {
                     $TenantId = (Get-Tenants -TenantFilter $Alert.TenantId).customerId
                     $MappedId = (Get-ExtensionMapping -Extension 'Autotask' | Where-Object { $_.RowKey -eq $TenantId }).IntegrationId
@@ -164,7 +164,7 @@ function New-CippExtAlert {
                         '^(4|critical)$' { '4' }
                         default { '2' }
                     }
-                    New-AutotaskTicket -atCompanyId $MappedId -title $Alert.AlertTitle -description $Alert.AlertText -issueType 29 -subIssueType 327 -priority $Priority -Configuration $Configuration.Autotask
+                    New-AutotaskTicket -atCompanyId $MappedId -title $Alert.AlertTitle -description $Alert.AlertText -issueType 29 -subIssueType 327 -priority $Priority -Configuration $Configuration.Autotask -Consolidate:([bool]$Configuration.Autotask.ConsolidateTickets) -ConsolidationKey $Alert.PSAConsolidationKey
                 }
             }
             'NinjaOne' {

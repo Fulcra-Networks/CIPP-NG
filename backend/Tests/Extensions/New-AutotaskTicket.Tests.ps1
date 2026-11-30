@@ -12,9 +12,90 @@ BeforeAll {
     function Get-AutotaskAPIResource { [CmdletBinding()] param($Resource, $ID, $SearchQuery) }
     function Get-NormalizedError { param($Message) $Message }
     function Write-LogMessage { param($API, $tenant, $message, $sev, $LogData, $headers) }
+    function Get-CIPPTable { param([string]$TableName) }
+    function Get-CIPPAzDataTableEntity { param($TableName, $Filter) }
+    function Add-CIPPAzDataTableEntity { param($TableName, $Entity, [switch]$Force) }
+    function Get-StringHash { param($String) }
 
     . (Join-Path $BackendRoot 'Modules/CippExtensions/Public/Autotask/ConvertTo-AutotaskText.ps1')
+    . (Join-Path $BackendRoot 'Modules/CippExtensions/Public/Autotask/Get-AutotaskTicketStatusRule.ps1')
     . (Join-Path $BackendRoot 'Modules/CippExtensions/Public/Autotask/New-AutotaskTicket.ps1')
+}
+
+Describe 'New-AutotaskTicket - consolidation' {
+    BeforeEach {
+        $script:Posts = [System.Collections.Generic.List[object]]::new()
+        $script:Saved = $null
+        $script:Row = [pscustomobject]@{ PartitionKey = 'Autotask'; RowKey = '123-hash'; TicketID = '900' }
+        $script:Status = 1
+        Mock Get-AutotaskToken {}
+        Mock Write-LogMessage {}
+        Mock Get-CIPPTable { @{ TableName = $TableName } }
+        Mock Get-CIPPAzDataTableEntity { $script:Row }
+        Mock Add-CIPPAzDataTableEntity { $script:Saved = $Entity }
+        Mock Get-StringHash { 'hash' }
+        Mock Get-AutotaskAPIResource { [pscustomobject]@{ id = $ID; status = $script:Status; ticketNumber = "T-$ID" } }
+        Mock New-AutotaskAPIResource { $script:Posts.Add([pscustomobject]@{ Resource = $Resource; ParentId = $ParentId; Body = $Body }); [pscustomobject]@{ itemId = 555 } }
+    }
+
+    It 'adds an internal note to the open ticket instead of raising a new one' {
+        $Result = New-AutotaskTicket -atCompanyId 123 -title 'Alert' -description '<p>again</p>' -Consolidate -ConsolidationKey 'contoso|task1'
+
+        $Result | Should -Be 'Note added to Autotask ticket T-900 (id 900)'
+        $script:Posts.Count | Should -Be 1
+        $script:Posts[0].Resource | Should -Be 'TicketNotesChild'
+        $script:Posts[0].ParentId | Should -Be '900'
+        $script:Posts[0].Body.Description | Should -Be 'again'
+        $script:Posts[0].Body.NoteType | Should -Be 3
+        $script:Posts[0].Body.Publish | Should -Be 1
+        Should -Invoke Get-StringHash -ParameterFilter { $String -eq 'contoso|task1' }
+        Should -Invoke Get-CIPPAzDataTableEntity -ParameterFilter { $Filter -eq "PartitionKey eq 'Autotask' and RowKey eq '123-hash'" }
+    }
+
+    It 'notes any open status, not only New' {
+        $script:Status = 8
+        New-AutotaskTicket -atCompanyId 123 -title 'Alert' -description 'd' -Consolidate | Should -Match '^Note added'
+    }
+
+    It 'raises and records a new ticket when the tracked one is closed' -TestCases @(@{ S = 5 }, @{ S = 28 }, @{ S = 29 }) {
+        $script:Status = $S
+        $Result = New-AutotaskTicket -atCompanyId 123 -title 'Alert' -description 'd' -Consolidate -ConsolidationKey 'contoso|task1'
+
+        $Result | Should -Match '^Created Autotask ticket'
+        $script:Posts[0].Resource | Should -Be 'Tickets'
+        $script:Saved.PartitionKey | Should -Be 'Autotask'
+        $script:Saved.RowKey | Should -Be '123-hash'
+        $script:Saved.TicketID | Should -Be '555'
+        $script:Saved.ConsolidationKey | Should -Be 'contoso|task1'
+    }
+
+    It 'records the first ticket when nothing is tracked yet' {
+        $script:Row = $null
+        New-AutotaskTicket -atCompanyId 123 -title 'Alert' -description 'd' -Consolidate | Should -Match '^Created'
+        Should -Invoke Get-AutotaskAPIResource -Times 0 -ParameterFilter { $ID -eq '900' }
+        $script:Saved.TicketID | Should -Be '555'
+    }
+
+    It 'falls back to the title when no consolidation key is given' {
+        New-AutotaskTicket -atCompanyId 123 -title 'Alert title' -description 'd' -Consolidate | Out-Null
+        Should -Invoke Get-StringHash -ParameterFilter { $String -eq 'Alert title' }
+    }
+
+    It 'raises a new ticket and warns when the note cannot be added' {
+        Mock New-AutotaskAPIResource {
+            if ($Resource -eq 'TicketNotesChild') { Write-Error 'API Error: note rejected' }
+            else { $script:Posts.Add([pscustomobject]@{ Resource = $Resource }); [pscustomobject]@{ itemId = 556 } }
+        }
+        New-AutotaskTicket -atCompanyId 123 -title 'Alert' -description 'd' -Consolidate | Should -Match '^Created'
+        Should -Invoke Write-LogMessage -ParameterFilter { $sev -eq 'Warning' -and $message -like '*note to Autotask ticket 900*' }
+        $script:Saved.TicketID | Should -Be '556'
+    }
+
+    It 'neither looks up nor records tickets without -Consolidate' {
+        New-AutotaskTicket -atCompanyId 123 -title 'Alert' -description 'd' -ConsolidationKey 'contoso|task1' | Should -Match '^Created'
+        Should -Invoke Get-CIPPAzDataTableEntity -Times 0
+        Should -Invoke Add-CIPPAzDataTableEntity -Times 0
+    }
 }
 
 Describe 'New-AutotaskTicket' {

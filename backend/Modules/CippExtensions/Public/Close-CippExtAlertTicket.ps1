@@ -25,6 +25,7 @@ function Close-CippExtAlertTicket {
         $Providers = @(
             if ($Configuration.HaloPSA.Enabled -and $Configuration.HaloPSA.ConsolidateTickets -and $Configuration.HaloPSA.CloseResolvedTickets) { 'HaloPSA' }
             if ($Configuration.NinjaOne.Enabled -and $Configuration.NinjaOne.TicketingEnabled -and $Configuration.NinjaOne.ConsolidateTickets -and $Configuration.NinjaOne.CloseResolvedTickets) { 'NinjaOne' }
+            if ($Configuration.Autotask.Enabled -and $Configuration.Autotask.ConsolidateTickets -and $Configuration.Autotask.CloseResolvedTickets) { 'Autotask' }
         )
         if ($Providers.Count -eq 0) { return }
         $TenantId = (Get-Tenants -TenantFilter $TenantFilter).customerId
@@ -40,12 +41,12 @@ function Close-CippExtAlertTicket {
     $Note = '<p>CIPP: the alert condition for {0} has cleared, so this ticket was closed automatically.</p>' -f [System.Net.WebUtility]::HtmlEncode($AlertName)
     foreach ($Provider in $Providers) {
         try {
-            $MappingPartition = if ($Provider -eq 'HaloPSA') { 'HaloMapping' } else { 'NinjaOneMapping' }
+            $MappingPartition = if ($Provider -eq 'HaloPSA') { 'HaloMapping' } else { "$($Provider)Mapping" }
             $Client = (Get-CIPPAzDataTableEntity @MappingTable -Filter "PartitionKey eq '$MappingPartition' and RowKey eq '$TenantId'").IntegrationId
-            # Same client New-CippExtAlert raised the ticket under: unmapped tenants land on Halo client 1.
+            # Same client New-CippExtAlert raised the ticket under: unmapped tenants land on Halo client 1 / Autotask company 0.
             if (-not $Client) {
-                if ($Provider -ne 'HaloPSA') { continue }
-                $Client = 1
+                if ($Provider -eq 'NinjaOne') { continue }
+                $Client = $Provider -eq 'HaloPSA' ? 1 : 0
             }
             # The task's own ticket (also stored by its key hash before rows carried ConsolidationKey), and the
             # tickets linked to a user, whose key is the task key or the task key followed by '|<user>'.
@@ -82,6 +83,15 @@ function Close-CippExtAlertTicket {
                         $Body = ConvertTo-Json -Compress -InputObject @([PSCustomObject]@{ ticket_id = $TicketId; outcome_id = $Outcome; hiddenfromuser = $true; sendemail = $false; note_html = $Note })
                         $null = Invoke-RestMethod -UserAgent $UserAgent -Uri "$($Halo.ResourceURL)/actions" -Method Post -Headers $Headers -ContentType 'application/json; charset=utf-8' -Body $Body
                     }
+                } elseif ($Provider -eq 'Autotask') {
+                    $Result = Close-AutotaskAlertTicket -TicketId $TicketId -AlertName $AlertName -Configuration $Configuration.Autotask
+                    if ($Result -eq 'NoteOnly') {
+                        # Left open for the technician; keep the row so repeats still consolidate, and wait for the next clear.
+                        $null = Update-CIPPAzDataTableEntity @TicketTable -Entity @{ PartitionKey = $Provider; RowKey = [string]$Row.RowKey; ClearRuns = 0 }
+                        Write-LogMessage -API 'AutotaskTicket' -tenant $TenantFilter -message "Alert '$AlertName' has cleared. Added a note to Autotask ticket $TicketId and left it open because it is already being worked." -sev Info
+                        continue
+                    }
+                    $AlreadyClosed = $Result -eq 'AlreadyClosed'
                 } else {
                     if (-not $Headers) {
                         $Token = Get-NinjaOneUserToken
