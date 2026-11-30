@@ -10,7 +10,7 @@ BeforeAll {
     function Get-CIPPAzDataTableEntity { param($TableName, $Filter, $Property, $First) }
     function Get-ExtensionMapping { param($Extension) }
     function Get-Tenants { param($TenantFilter, [switch]$IncludeErrors) }
-    function New-AutotaskTicket { param($atCompanyId, $title, $description, $issueType, $subIssueType, $priority, $Configuration) }
+    function New-AutotaskTicket { param($atCompanyId, $title, $description, $issueType, $subIssueType, $priority, $Configuration, [switch]$Consolidate, $ConsolidationKey) }
     function Write-LogMessage { param($API, $tenant, $message, $sev, $LogData, $headers) }
 
     . (Join-Path $BackendRoot 'Modules/CippExtensions/Public/New-CippExtAlert.ps1')
@@ -27,13 +27,14 @@ Describe 'New-CippExtAlert - Autotask' {
     BeforeEach {
         $script:TicketArgs = $null
         $script:Enabled = $true
+        $script:Consolidate = $false
         Mock Get-CIPPTable { @{ TableName = $TableName } }
-        Mock Get-CIPPAzDataTableEntity { [pscustomobject]@{ config = (@{ Autotask = @{ Enabled = $script:Enabled; APIUser = 'api@fulcra.example' } } | ConvertTo-Json -Depth 5) } }
+        Mock Get-CIPPAzDataTableEntity { [pscustomobject]@{ config = (@{ Autotask = @{ Enabled = $script:Enabled; APIUser = 'api@fulcra.example'; ConsolidateTickets = $script:Consolidate } } | ConvertTo-Json -Depth 5) } }
         Mock Get-Tenants { [pscustomobject]@{ customerId = 'customer-guid' } }
         Mock Get-ExtensionMapping { [pscustomobject]@{ RowKey = 'customer-guid'; IntegrationId = '123'; IntegrationName = 'Contoso' } }
         Mock Write-LogMessage {}
         Mock New-AutotaskTicket {
-            $script:TicketArgs = [pscustomobject]@{ Company = $atCompanyId; Title = $title; Description = $description; Issue = $issueType; SubIssue = $subIssueType; Priority = $priority; Configuration = $Configuration }
+            $script:TicketArgs = [pscustomobject]@{ Company = $atCompanyId; Title = $title; Description = $description; Issue = $issueType; SubIssue = $subIssueType; Priority = $priority; Configuration = $Configuration; Consolidate = [bool]$Consolidate; Key = $ConsolidationKey }
             'Created Autotask ticket T1 (id 1)'
         }
     }
@@ -75,6 +76,22 @@ Describe 'New-CippExtAlert - Autotask' {
     It 'reads the value of a {label, value} priority' {
         New-CippExtAlert -Alert (New-Alert -PsaTicketPriority ([pscustomobject]@{ label = 'Critical'; value = '4' })) | Out-Null
         $script:TicketArgs.Priority | Should -Be '4'
+    }
+
+    It 'passes the consolidation setting and the alert key through' {
+        $script:Consolidate = $true
+        $Alert = New-Alert
+        $Alert | Add-Member -NotePropertyName PSAConsolidationKey -NotePropertyValue 'contoso|task1'
+
+        New-CippExtAlert -Alert $Alert | Out-Null
+
+        $script:TicketArgs.Consolidate | Should -BeTrue
+        $script:TicketArgs.Key | Should -Be 'contoso|task1'
+    }
+
+    It 'does not consolidate when the setting is off' {
+        New-CippExtAlert -Alert (New-Alert) | Out-Null
+        $script:TicketArgs.Consolidate | Should -BeFalse
     }
 
     It 'does nothing when the integration is disabled' {

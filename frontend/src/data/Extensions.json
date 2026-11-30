@@ -1693,7 +1693,7 @@
     "logoDark": "/assets/integrations/autotask_dark.png",
     "forceSyncButton": false,
     "description": "Enable the Autotask PSA integration to send alerts to your ticketing system.",
-    "helpText": "Fulcra custom integration. Raises an Autotask ticket for every alert configured to deliver to a PSA, against the Autotask company each tenant is mapped to. Unmapped tenants are ticketed against the base company (0). Tickets go to the Level I Support queue as Service Management / Other.",
+    "helpText": "Fulcra custom integration. Raises an Autotask ticket for alerts configured to deliver to a PSA, against the Autotask company each tenant is mapped to. With Consolidate Tickets on, repeats go onto the open ticket as a note. Unmapped tenants are ticketed against the base company (0). Tickets go to the Level I Support queue as Service Management / Other.",
     "links": [
       {
         "name": "Autotask REST API Documentation",
@@ -1743,6 +1743,24 @@
           "compareType": "is",
           "compareValue": true,
           "action": "disable"
+        }
+      },
+      {
+        "type": "switch",
+        "name": "Autotask.ConsolidateTickets",
+        "label": "Consolidate Tickets",
+        "helperText": "Adds repeat alerts for the same tenant and alert to the open ticket as an internal note instead of raising a new one. Once that ticket is completed, the next alert raises a new ticket."
+      },
+      {
+        "type": "switch",
+        "name": "Autotask.CloseResolvedTickets",
+        "label": "Close tickets when the alert clears",
+        "helperText": "When an alert stops finding anything on two runs in a row, CIPP adds an internal note to its ticket. A ticket still in New is also set to Complete; one already being worked is left open for the technician.",
+        "condition": {
+          "field": "Autotask.ConsolidateTickets",
+          "compareType": "is",
+          "compareValue": true,
+          "action": "hide"
         }
       }
     ],

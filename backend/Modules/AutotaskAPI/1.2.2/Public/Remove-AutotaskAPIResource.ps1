@@ -46,7 +46,7 @@ function Remove-AutotaskAPIResource {
         $SetURI = "$($Script:AutotaskBaseURI)/$($resourceURL)"
         try {
             if ($confirm -eq $true) {
-                Invoke-RestMethod -Uri "$SetURI" -headers $Headers -Method Delete
+                Invoke-AutotaskRestMethod -Uri "$SetURI" -headers $Headers -Method Delete
             }
             else {
                 write-host "You must set confirm to `$True to execute a deletion."
@@ -54,7 +54,7 @@ function Remove-AutotaskAPIResource {
         }
         catch {
             # LOCAL PATCH (plan 01): on PS 6+ the response body is in ErrorDetails; the original only read it on PS 5.
-            if ($_.ErrorDetails.Message) { $ErrResp = $_.ErrorDetails.Message | ConvertFrom-Json -ErrorAction SilentlyContinue }
+            if ($_.ErrorDetails.Message -and (Test-Json -Json $_.ErrorDetails.Message -ErrorAction SilentlyContinue)) { $ErrResp = $_.ErrorDetails.Message | ConvertFrom-Json } # LOCAL PATCH: a non-JSON body threw here and hid the real error
             if ($psversiontable.psversion.major -lt 6) {
             $streamReader = [System.IO.StreamReader]::new($_.Exception.Response.GetResponseStream())
             $streamReader.BaseStream.Position = 0

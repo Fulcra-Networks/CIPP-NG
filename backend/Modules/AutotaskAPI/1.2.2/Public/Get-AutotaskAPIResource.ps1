@@ -44,8 +44,9 @@ function Get-AutotaskAPIResource {
         $resource = $PSBoundParameters.resource
         $headers = $Script:AutotaskAuthHeader
         $Script:Index = $Script:Queries | Group-Object Index -AsHashTable -AsString
-        $ResourceURL = @(($Script:Index[$resource] | Where-Object { $_.Get -eq $resource }))[0]
-        $ResourceURL.name = $ResourceURL.name.replace("/query", "/{PARENTID}") 
+        # LOCAL PATCH: copy the route; renaming the shared one sent the next Tickets create to /Tickets/{PARENTID}.
+        $ResourceURL = @(($Script:Index[$resource] | Where-Object { $_.Get -eq $resource }))[0].PSObject.Copy()
+        $ResourceURL.name = $ResourceURL.name.replace("/query", "/{PARENTID}")
         if ($SimpleSearch) {
             $SearchOps = $SimpleSearch -split ' '
             $SearchQuery = ConvertTo-Json @{
@@ -76,7 +77,7 @@ function Get-AutotaskAPIResource {
         $SetURI = "$($Script:AutotaskBaseURI)/$($ResourceURL)"
         try {
             do {
-                $items = Invoke-RestMethod -Uri $SetURI -Headers $Headers -Method Get
+                $items = Invoke-AutotaskRestMethod -Uri $SetURI -Headers $Headers -Method Get
                 $SetURI = $items.PageDetails.NextPageUrl
                 #[System.TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([datetime]::UtcNow, (get-timezone).id)
             
@@ -97,7 +98,7 @@ function Get-AutotaskAPIResource {
         }
         catch {
             # LOCAL PATCH (plan 01): on PS 6+ the response body is in ErrorDetails; the original only read it on PS 5.
-            if ($_.ErrorDetails.Message) { $ErrResp = $_.ErrorDetails.Message | ConvertFrom-Json -ErrorAction SilentlyContinue }
+            if ($_.ErrorDetails.Message -and (Test-Json -Json $_.ErrorDetails.Message -ErrorAction SilentlyContinue)) { $ErrResp = $_.ErrorDetails.Message | ConvertFrom-Json } # LOCAL PATCH: a non-JSON body threw here and hid the real error
             if ($psversiontable.psversion.major -lt 6) {
                 $streamReader = [System.IO.StreamReader]::new($_.Exception.Response.GetResponseStream())
                 $streamReader.BaseStream.Position = 0

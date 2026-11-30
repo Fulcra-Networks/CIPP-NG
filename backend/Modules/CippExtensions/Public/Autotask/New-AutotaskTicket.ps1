@@ -11,8 +11,16 @@ function New-AutotaskTicket {
         the end of this file. HTML descriptions are converted to readable text
         (ConvertTo-AutotaskText) and cut to Autotask's 8000-character limit; titles to 255.
 
-        Returns one line, which Send-CIPPAlert reads: 'Created Autotask ticket ...' on success,
-        'Failed to create Autotask ticket: ...' on failure. It never throws.
+        With -Consolidate, a repeat for the same company and consolidation key (the title when no
+        key is given) goes onto the ticket CIPP raised before as an internal note, while that ticket
+        is open. A closed ticket (Get-AutotaskTicketStatusRule) gets a new ticket. Only the alert
+        path consolidates; IronScales and the SharePoint cleanup always raise a ticket.
+
+        Returns one line, which Send-CIPPAlert reads: 'Created Autotask ticket ...' or 'Note added
+        to Autotask ticket ...' on success, 'Failed to create Autotask ticket: ...' on failure.
+        It never throws.
+    .PARAMETER ConsolidationKey
+        Stable key for the alert (tenant|task), so a title with changing data still lands on one ticket.
     .PARAMETER atCompanyId
         Autotask company id. 0 is the Fulcra base company.
     .PARAMETER priority
@@ -34,7 +42,9 @@ function New-AutotaskTicket {
         $subIssueType,
         $ticketType = '5',
         $priority = '2',
-        $Configuration
+        $Configuration,
+        [switch]$Consolidate,
+        [string]$ConsolidationKey
     )
 
     # Fulcra Autotask instance values. See the picklist reference at the end of this file.
@@ -85,10 +95,53 @@ function New-AutotaskTicket {
         if (-not $PSCmdlet.ShouldProcess("Autotask company $CompanyId", 'Create ticket')) { return }
 
         Get-AutotaskToken -Configuration $Configuration
+
+        if ($Consolidate) {
+            $TicketTable = Get-CIPPTable -TableName 'PSATickets'
+            $RowKey = '{0}-{1}' -f $CompanyId, (Get-StringHash -String ([string]::IsNullOrWhiteSpace($ConsolidationKey) ? $Title : $ConsolidationKey))
+            $Existing = Get-CIPPAzDataTableEntity @TicketTable -Filter "PartitionKey eq 'Autotask' and RowKey eq '$RowKey'"
+            if ($Existing.TicketID) {
+                try {
+                    $Current = Get-AutotaskAPIResource -Resource Tickets -ID $Existing.TicketID -ErrorAction Stop
+                    if ($Current.id -and [int]$Current.status -notin (Get-AutotaskTicketStatusRule).Closed) {
+                        $Note = [pscustomobject]@{
+                            TicketID    = [long]$Existing.TicketID
+                            Title       = $Title.Length -gt 250 ? $Title.Substring(0, 247) + '...' : $Title
+                            Description = $Body
+                            NoteType    = 3   # Task Notes
+                            Publish     = 1   # All Autotask Users (internal)
+                        }
+                        $null = New-AutotaskAPIResource -Resource TicketNotesChild -ParentId $Existing.TicketID -Body $Note -ErrorAction Stop
+                        $Label = $Current.ticketNumber ? "$($Current.ticketNumber) (id $($Existing.TicketID))" : "id $($Existing.TicketID)"
+                        return "Note added to Autotask ticket $Label"
+                    }
+                    Write-Information "Autotask ticket $($Existing.TicketID) is closed - raising a new ticket"
+                } catch {
+                    $Message = $_.ErrorDetails.Message ? (Get-NormalizedError -Message $_.ErrorDetails.Message) : $_.Exception.Message
+                    Write-LogMessage -API 'Autotask' -tenant 'CIPP' -message "Could not add a note to Autotask ticket $($Existing.TicketID): $Message - raising a new ticket instead." -sev Warning
+                }
+            }
+        }
+
         Write-Information "Creating Autotask ticket for company $CompanyId (issue $issueType/$subIssueType, type $ticketType, priority $priority)"
         $Created = New-AutotaskAPIResource -Resource Tickets -Body ([pscustomobject]$Ticket) -ErrorAction Stop
         if (-not $Created.itemId) {
             throw 'Autotask accepted the request but returned no ticket id.'
+        }
+
+        if ($Consolidate) {
+            try {
+                Add-CIPPAzDataTableEntity @TicketTable -Force -Entity ([pscustomobject]@{
+                        PartitionKey     = 'Autotask'
+                        RowKey           = $RowKey
+                        Title            = $Title
+                        ClientId         = [string]$CompanyId
+                        TicketID         = [string]$Created.itemId
+                        ConsolidationKey = [string]$ConsolidationKey
+                    })
+            } catch {
+                Write-LogMessage -API 'Autotask' -tenant 'CIPP' -message "Created Autotask ticket $($Created.itemId) but could not record it for consolidation: $($_.Exception.Message)" -sev Warning
+            }
         }
 
         # The ticket number (T2026...) is what technicians search for. Best effort only.
