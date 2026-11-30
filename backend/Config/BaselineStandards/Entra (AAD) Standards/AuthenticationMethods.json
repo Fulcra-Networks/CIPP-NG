@@ -454,22 +454,6 @@
       "omitWhenBlank": true,
       "type": "autoComplete",
       "label": "Email OTP for external users"
-    },
-    "PasswordChangeAfterSecureSignIn": {
-      "creatable": false,
-      "options": [
-        {
-          "value": "true",
-          "label": "Enabled"
-        },
-        {
-          "value": "false",
-          "label": "Disabled"
-        }
-      ],
-      "omitWhenBlank": true,
-      "type": "autoComplete",
-      "label": "Password: change after secure sign-in (Preview)"
     }
   },
   "read": {
@@ -500,8 +484,7 @@
     "TemporaryAccessPass.defaultLifetimeInMinutes": "%TAPDefaultLifetime%",
     "TemporaryAccessPass.minimumLifetimeInMinutes": "%TAPMinLifetime%",
     "TemporaryAccessPass.maximumLifetimeInMinutes": "%TAPMaxLifetime%",
-    "TemporaryAccessPass.defaultLength": "%TAPDefaultLength%",
-    "Password.allowPasswordChangeAfterSecureSignIn": "%PasswordChangeAfterSecureSignIn%"
+    "TemporaryAccessPass.defaultLength": "%TAPDefaultLength%"
   },
   "remediate": {
     "executor": "AuthenticationMethods"
