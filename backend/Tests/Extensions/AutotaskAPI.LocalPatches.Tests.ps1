@@ -16,6 +16,33 @@ AfterAll {
     Remove-Module AutotaskAPI -Force -ErrorAction SilentlyContinue
 }
 
+Describe 'AutotaskAPI debug output' {
+    BeforeAll {
+        InModuleScope AutotaskAPI {
+            $script:SavedAuth = $Script:AutotaskAuthHeader
+            $script:SavedBase = $Script:AutotaskBaseURI
+            $Script:AutotaskAuthHeader = @{ UserName = 'api@contoso.example'; Secret = 'FAKE-SECRET-42'; ApiIntegrationcode = 'FAKE-CODE-42' }
+            $Script:AutotaskBaseURI = 'http://127.0.0.1:9/ATServicesRest'
+        }
+    }
+    AfterAll {
+        InModuleScope AutotaskAPI {
+            $Script:AutotaskAuthHeader = $script:SavedAuth
+            $Script:AutotaskBaseURI = $script:SavedBase
+        }
+    }
+
+    It 'never writes the auth headers to the debug stream, but still says what it called' {
+        # Real Invoke-RestMethod against a closed local port: the request fails, but its debug output is produced first.
+        $Debug = New-AutotaskAPIResource -Resource Tickets -Body ([pscustomobject]@{ Title = 't' }) -Debug -ErrorAction SilentlyContinue 5>&1 2>$null
+        $Text = ($Debug | Out-String)
+
+        $Text | Should -Not -Match 'FAKE-SECRET-42'
+        $Text | Should -Not -Match 'FAKE-CODE-42'
+        $Text | Should -Match 'Autotask POST http://127\.0\.0\.1:9/ATServicesRest//V1\.0/Tickets'
+    }
+}
+
 Describe 'AutotaskAPI local patches' {
     BeforeEach {
         $script:Uris = [System.Collections.Generic.List[string]]::new()

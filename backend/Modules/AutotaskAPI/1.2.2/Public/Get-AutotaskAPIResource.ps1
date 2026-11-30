@@ -77,7 +77,7 @@ function Get-AutotaskAPIResource {
         $SetURI = "$($Script:AutotaskBaseURI)/$($ResourceURL)"
         try {
             do {
-                $items = Invoke-RestMethod -Uri $SetURI -Headers $Headers -Method Get
+                $items = Invoke-AutotaskRestMethod -Uri $SetURI -Headers $Headers -Method Get
                 $SetURI = $items.PageDetails.NextPageUrl
                 #[System.TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([datetime]::UtcNow, (get-timezone).id)
             

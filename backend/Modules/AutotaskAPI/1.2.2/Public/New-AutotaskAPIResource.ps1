@@ -47,7 +47,7 @@ function New-AutotaskAPIResource {
         }
         $SendingBody = $body | ConvertTo-Json -Depth 10
         try {
-            Invoke-RestMethod -Uri "$($Script:AutotaskBaseURI)/$($resourceurl)"  -headers $Headers -Method post -Body $SendingBody
+            Invoke-AutotaskRestMethod -Uri "$($Script:AutotaskBaseURI)/$($resourceurl)"  -headers $Headers -Method post -Body $SendingBody
         }
         catch {
             # LOCAL PATCH (plan 01): on PS 6+ the response body is in ErrorDetails; the original only read it on PS 5.

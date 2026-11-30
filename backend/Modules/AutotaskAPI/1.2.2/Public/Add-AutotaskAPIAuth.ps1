@@ -33,10 +33,10 @@ function Add-AutotaskAPIAuth (
         # The bundled swagger (v1.json) only describes /V1.0/ paths, so the zone lookup must use
         # V1.0 as well. Autotask now advertises "V2.0" in versioninformation, but
         # /V2.0/zoneInformation returns 404 - taking the *last* advertised version breaks auth.
-        $ApiVersions = (Invoke-RestMethod -Uri "https://webservices2.autotask.net/atservicesrest/versioninformation").apiVersions
+        $ApiVersions = (Invoke-AutotaskRestMethod -Uri "https://webservices2.autotask.net/atservicesrest/versioninformation").apiVersions
         $Version = $ApiVersions | Where-Object { $_ -match '^V?1\.0$' } | Select-Object -First 1
         if (-not $Version) { $Version = 'V1.0' }
-        $AutotaskBaseURI = Invoke-RestMethod -Uri "https://webservices2.autotask.net/atservicesrest/$($Version)/zoneInformation?user=$($Script:AutotaskAuthHeader.UserName)"
+        $AutotaskBaseURI = Invoke-AutotaskRestMethod -Uri "https://webservices2.autotask.net/atservicesrest/$($Version)/zoneInformation?user=$($Script:AutotaskAuthHeader.UserName)"
         write-host "Setting AutotaskBaseURI to $($AutotaskBaseURI.url) using version $Version" -ForegroundColor green
         Add-AutotaskBaseURI -BaseURI $AutotaskBaseURI.url.Trim('/')
     }
