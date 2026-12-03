@@ -333,11 +333,207 @@ Describe 'Invoke-ExecAzureBillingFetch' {
     }
 }
 
-Describe 'Azure Billing history protection (D-043)' {
-    It 'never names a legacy AzureBilling* table' {
-        foreach ($File in $script:AzureBillingFiles) {
-            $Content = Get-Content -Path $File.FullName -Raw
-            $Content | Should -Not -Match "TableName\s+'?AzureBilling" -Because $File.Name
+Describe 'Get-AzureBillingMappedCharges' {
+    BeforeAll {
+        function New-RawRow { param($License, $Customer, $Group, $Sell, $Buy = 1) [pscustomobject]@{ PartitionKey = '2030-01'; licenseRef = $License; customerRef = $Customer; customer = "Customer $Customer"; subscription = 'Sub'; group = $Group; totalCustomer = $Sell; totalReseller = $Buy } }
+        $script:Settings = [pscustomobject]@{ BillingCodeId = 900; ChargeNameTemplate = 'Azure - {rg}' }
+        $script:Links = @(
+            [pscustomobject]@{ RowKey = 'CUST1'; companyId = 10; contractId = 100; markupPct = 0; billable = $true; enabled = $true }
+            [pscustomobject]@{ RowKey = 'CUST2'; companyId = 20; contractId = 200; enabled = $false }
+            [pscustomobject]@{ RowKey = 'CUST3'; companyId = 30; contractId = 300; sumGroup = $true; markupPct = 5 }
+        )
+        $script:Overrides = @(
+            [pscustomobject]@{ PartitionKey = 'LIC1'; RowKey = '*'; contractId = 101 }
+            [pscustomobject]@{ PartitionKey = 'LIC1'; RowKey = 'APP'; markupPct = 10 }
+            [pscustomobject]@{ PartitionKey = 'LIC1'; RowKey = 'OLD'; exclude = $true }
+        )
+        function Get-Resolved { param($Rows, $Previous) @(Get-AzureBillingMappedCharges -RawRows $Rows -Customers $script:Links -Overrides $script:Overrides -Configuration $script:Settings -PreviousGroups $Previous) }
+    }
+
+    It 'applies the customer default, then the license override, then the exact override' {
+        $R = Get-Resolved -Rows @((New-RawRow 'LIC1' 'CUST1' 'app' 12), (New-RawRow 'LIC1' 'CUST1' 'web' 5), (New-RawRow 'LIC9' 'CUST1' 'web' 5))
+        $R[0].status | Should -Be 'Mapped'
+        $R[0].contractId | Should -Be 101
+        $R[0].mappedBy | Should -Be 'override'
+        $R[0].markupSource | Should -Be 'override'
+        $R[1].contractId | Should -Be 101
+        $R[1].mappedBy | Should -Be 'subscription'
+        $R[1].markupSource | Should -Be 'inherited'
+        $R[2].contractId | Should -Be 100
+        $R[2].mappedBy | Should -Be 'customer'
+    }
+
+    It 'prices 12.00 with a 10% markup at 13.20 (sell basis)' {
+        $R = Get-Resolved -Rows @(New-RawRow 'LIC1' 'CUST1' 'APP' 12)
+        $R[0].price | Should -Be 13.20d
+        $R[0].markupPct | Should -Be 10
+    }
+
+    It 'never sends Marketplace, excluded, disabled or unlinked usage' {
+        $R = Get-Resolved -Rows @((New-RawRow 'LIC1' 'CUST1' 'Marketplace-ABC' 9), (New-RawRow 'LIC1' 'CUST1' 'old' 9), (New-RawRow 'LIC2' 'CUST2' 'x' 9), (New-RawRow 'LIC5' 'CUST5' 'x' 9))
+        $R.status | Should -Be @('Informational', 'Excluded', 'Disabled', 'Unmapped')
+        $R[3].reason | Should -Match 'not linked'
+    }
+
+    It 'reports a missing billing code as unmapped' {
+        $R = @(Get-AzureBillingMappedCharges -RawRows @(New-RawRow 'LIC9' 'CUST1' 'web' 5) -Customers $script:Links -Configuration ([pscustomobject]@{}))
+        $R[0].status | Should -Be 'Unmapped'
+        $R[0].reason | Should -Match 'billing code'
+    }
+
+    It 'gives summed resource groups one charge key and name per customer and contract' {
+        $R = Get-Resolved -Rows @((New-RawRow 'LIC3' 'CUST3' 'a' 10), (New-RawRow 'LIC4' 'CUST3' 'b' 20))
+        $R[0].chargeKey | Should -Be $R[1].chargeKey
+        $R[0].chargeName | Should -Be 'Azure - All resource groups'
+        $R[1].price | Should -Be 21.00d
+    }
+
+    It 'names charges with the upper-case group key, NA for a blank group' {
+        $R = Get-Resolved -Rows @((New-RawRow 'LIC9' 'CUST1' 'my-Rg' 1), (New-RawRow 'LIC9' 'CUST1' 'N/A' 1), (New-RawRow 'LIC9' 'CUST1' '' 1))
+        $R.chargeName | Should -Be @('Azure - MY-RG', 'Azure - NA', 'Azure - NA')
+    }
+
+    It 'flags a resource group billed by default and not seen before as new' {
+        $Previous = [System.Collections.Generic.HashSet[string]]::new([string[]]@('LIC9|OLDRG'))
+        $R = Get-Resolved -Rows @((New-RawRow 'LIC9' 'CUST1' 'oldrg' 1), (New-RawRow 'LIC9' 'CUST1' 'newrg' 1), (New-RawRow 'LIC1' 'CUST1' 'app' 1)) -Previous $Previous
+        $R.isNew | Should -Be @($false, $true, $false)
+    }
+}
+
+Describe 'Invoke-ExecAzureBillingMigrateMappings' {
+    BeforeAll {
+        Mock Write-LogMessage {}
+        Mock Get-CIPPAzDataTableEntity {
+            switch ($Context) {
+                'Extensionsconfig' { [pscustomobject]@{ config = '{"AzureBilling":{"Enabled":true}}' } }
+                'AzBillingRuns' { [pscustomobject]@{ PartitionKey = '2030-01'; RowKey = 'run' } }
+                'AzBillingExports' {
+                    [pscustomobject]@{ PartitionKey = '2030-01'; RowKey = 'LIC1'; customerRef = 'CUST1'; customer = 'Customer One' }
+                    [pscustomobject]@{ PartitionKey = '2030-01'; RowKey = 'LIC2'; customerRef = 'CUST2'; customer = 'Customer Two' }
+                    [pscustomobject]@{ PartitionKey = '2030-01'; RowKey = 'LIC3'; customerRef = 'CUST3'; customer = 'Customer Three' }
+                }
+                'AzBillingRawCharges' {
+                    [pscustomobject]@{ PartitionKey = '2030-01'; licenseRef = 'LIC1'; customerRef = 'CUST1'; group = 'web'; totalCustomer = 10.004; totalReseller = 9 }
+                    [pscustomobject]@{ PartitionKey = '2030-01'; licenseRef = 'LIC1'; customerRef = 'CUST1'; group = 'off'; totalCustomer = 3; totalReseller = 2 }
+                    [pscustomobject]@{ PartitionKey = '2030-01'; licenseRef = 'LIC1'; customerRef = 'CUST1'; group = 'brandnew'; totalCustomer = 1; totalReseller = 1 }
+                    [pscustomobject]@{ PartitionKey = '2030-01'; licenseRef = 'LIC2'; customerRef = 'CUST2'; group = 'a'; totalCustomer = 4; totalReseller = 3 }
+                }
+                'AzureBillingMapping' {
+                    foreach ($Rg in 'WEB', 'API', 'NA') { [pscustomobject]@{ PartitionKey = 'LIC1'; paxResourceGroupName = $Rg; atCustId = 10; contractId = 100; billableToAccount = $true; markup = ''; isEnabled = ''; allocationCodeId = 900; chargeName = 'Azure'; appendGroup = $true } }
+                    [pscustomobject]@{ PartitionKey = 'LIC1'; paxResourceGroupName = 'OFF'; atCustId = 10; contractId = 100; billableToAccount = $true; markup = ''; isEnabled = $false; allocationCodeId = 900; chargeName = 'Azure'; appendGroup = $true }
+                    [pscustomobject]@{ PartitionKey = 'LIC2'; paxResourceGroupName = 'A'; atCustId = 20; contractId = 200; billableToAccount = $false; markup = '0.1'; isEnabled = ''; allocationCodeId = 900; chargeName = 'Azure'; appendGroup = $true }
+                    [pscustomobject]@{ PartitionKey = 'LIC2'; paxResourceGroupName = 'B'; atCustId = 21; contractId = 210; billableToAccount = $true; markup = ''; isEnabled = ''; allocationCodeId = 900; chargeName = 'Azure'; appendGroup = $true }
+                    [pscustomobject]@{ PartitionKey = 'LIC3'; paxResourceGroupName = 'C'; atCustId = 30; contractId = 300; billableToAccount = $true; markup = ''; isEnabled = ''; allocationCodeId = 900; chargeName = 'Azure'; appendGroup = $true }
+                    [pscustomobject]@{ PartitionKey = 'RETIRED'; paxResourceGroupName = 'X'; atCustId = 40; contractId = 400; billableToAccount = $true; markup = ''; isEnabled = ''; allocationCodeId = 900; chargeName = 'Azure'; appendGroup = $true }
+                }
+            }
         }
+        function Invoke-Migrate { param($Body) Invoke-ExecAzureBillingMigrateMappings -Request ([pscustomobject]@{ Params = @{ CIPPEndpoint = 'ExecAzureBillingMigrateMappings' }; Headers = @{}; Body = [pscustomobject]$Body }) }
+    }
+
+    BeforeEach {
+        $script:Added = [System.Collections.Generic.List[object]]::new()
+        Mock Add-CIPPAzDataTableEntity { $script:Added.Add(@{ Table = $Context; Entity = $Entity }) }
+    }
+
+    It 'previews links and overrides without saving' {
+        $R = Invoke-Migrate @{ skipCustomerRefs = @('CUST3') }
+        $R.StatusCode | Should -Be 200
+        $script:Added.Count | Should -Be 0
+        $R.Body.Counts.activeLicenseRows | Should -Be 7
+        $R.Body.Counts.inactiveLicenseRows | Should -Be 1
+        $R.Body.Settings.ChargeNameTemplate | Should -Be 'Azure - {rg}'
+        $Links = @($R.Body.Links)
+        $Links.RowKey | Should -Be @('CUST1', 'CUST2')
+        $Links[0].contractId | Should -Be 100
+        $Links[1].ContainsKey('contractId') | Should -BeFalse
+        ($R.Body.Customers | Where-Object customerRef -EQ 'CUST3').action | Should -Be 'Skipped'
+    }
+
+    It 'turns a disabled old row into an exclude override and a split customer into full overrides' {
+        $R = Invoke-Migrate @{}
+        $Overrides = @($R.Body.Overrides)
+        ($Overrides | Where-Object { $_.RowKey -eq 'OFF' }).exclude | Should -BeTrue
+        $A = $Overrides | Where-Object { $_.PartitionKey -eq 'LIC2' -and $_.RowKey -eq 'A' }
+        $A.contractId | Should -Be 200
+        $A.billable | Should -BeFalse
+        $A.markupPct | Should -Be 10
+        ($R.Body.Customers | Where-Object customerRef -EQ 'CUST1').redundant | Should -Be 3
+    }
+
+    It 'matches the old charges except a resource group the old mappings never billed' {
+        $R = Invoke-Migrate @{}
+        $Different = @($R.Body.Comparison | Where-Object { -not $_.same })
+        $Different.group | Should -Be @('brandnew')
+        $Web = $R.Body.Comparison | Where-Object group -EQ 'web'
+        $Web.newPrice | Should -Be 10.00d
+        $Web.newName | Should -Be 'Azure - WEB'
+        ($R.Body.Comparison | Where-Object group -EQ 'a').newPrice | Should -Be 4.40d
+    }
+
+    It 'saves links and overrides when dryRun is false' {
+        $R = Invoke-Migrate @{ dryRun = $false }
+        $R.Body.Saved | Should -BeTrue
+        ($script:Added | Where-Object Table -EQ 'AzBillingCustomers').Entity.Count | Should -Be 3
+        ($script:Added | Where-Object Table -EQ 'AzBillingOverrides').Entity.Count | Should -Be 3
+    }
+}
+
+Describe 'Azure Billing override endpoints' {
+    BeforeAll {
+        Mock Write-LogMessage {}
+        function Get-AutotaskCompanyContracts { param($CompanyId) [pscustomobject]@{ id = 500; contractName = 'Hosting' } }
+        function Invoke-Endpoint { param($Name, $Body) & $Name -Request ([pscustomobject]@{ Params = @{ CIPPEndpoint = $Name }; Headers = @{}; Body = [pscustomobject]$Body }) }
+    }
+
+    BeforeEach {
+        $script:Added = [System.Collections.Generic.List[object]]::new()
+        Mock Add-CIPPAzDataTableEntity { $script:Added.Add($Entity) }
+    }
+
+    It 'stores only the fields given, under the upper-case group key' {
+        $R = Invoke-Endpoint 'Invoke-ExecSetAzureBillingOverride' @{ licenseRef = 'lic1'; group = 'My-Rg'; customerRef = 'CUST1'; markupPct = 7.5 }
+        $R.StatusCode | Should -Be 200
+        $script:Added[0].PartitionKey | Should -Be 'LIC1'
+        $script:Added[0].RowKey | Should -Be 'MY-RG'
+        $script:Added[0].markupPct | Should -Be 7.5
+        $script:Added[0].ContainsKey('contractId') | Should -BeFalse
+        $script:Added[0].ContainsKey('billable') | Should -BeFalse
+    }
+
+    It 'refuses an override that changes nothing, a bad markup and a contract of another company' {
+        (Invoke-Endpoint 'Invoke-ExecSetAzureBillingOverride' @{ licenseRef = 'LIC1'; group = '*'; customerRef = 'CUST1' }).StatusCode | Should -Be 400
+        (Invoke-Endpoint 'Invoke-ExecSetAzureBillingOverride' @{ licenseRef = 'LIC1'; group = '*'; customerRef = 'CUST1'; markupPct = 'ten' }).StatusCode | Should -Be 400
+        (Invoke-Endpoint 'Invoke-ExecSetAzureBillingOverride' @{ licenseRef = 'LIC1'; group = '*'; customerRef = 'CUST1'; companyId = 1; contractId = 999 }).StatusCode | Should -Be 400
+        (Invoke-Endpoint 'Invoke-ExecSetAzureBillingCustomer' @{ customerRef = 'CUST1'; companyId = 1; contractId = 999 }).StatusCode | Should -Be 400
+        $script:Added.Count | Should -Be 0
+    }
+
+    It 'saves a customer link with a contract of its company' {
+        $R = Invoke-Endpoint 'Invoke-ExecSetAzureBillingCustomer' @{ customerRef = 'CUST1'; companyId = 1; contractId = 500; markupPct = 0 }
+        $R.StatusCode | Should -Be 200
+        $script:Added[0].contractId | Should -Be 500
+        $script:Added[0].enabled | Should -BeTrue
+        $script:Added[0].sumGroup | Should -BeFalse
+    }
+
+    It 'returns 404 when removing an override that does not exist' {
+        Mock Get-CIPPAzDataTableEntity {}
+        (Invoke-Endpoint 'Invoke-ExecRemoveAzureBillingOverride' @{ licenseRef = 'LIC1'; group = 'x' }).StatusCode | Should -Be 404
+    }
+}
+
+Describe 'Azure Billing history protection (D-043)' {
+    It 'names a legacy AzureBilling* table only in the read-only legacy reader' {
+        foreach ($File in $script:AzureBillingFiles) {
+            if ($File.Name -eq 'Get-AzureBillingLegacyRows.ps1') { continue }
+            $Content = Get-Content -Path $File.FullName -Raw
+            $Content | Should -Not -Match 'AzureBilling(Mapping|RawCharges|ChargesSent|UnmappedCharges|NoDataSubscriptions)' -Because $File.Name
+        }
+    }
+
+    It 'never writes from the legacy reader' {
+        $Content = Get-Content -Path ($script:AzureBillingFiles | Where-Object Name -EQ 'Get-AzureBillingLegacyRows.ps1').FullName -Raw
+        $Content | Should -Not -Match '(Add|Update|Remove)-(CIPP)?AzDataTable|New-CIPPAzStorageRequest'
     }
 }

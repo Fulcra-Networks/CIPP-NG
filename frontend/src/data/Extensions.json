@@ -334,6 +334,29 @@
           "compareValue": true,
           "action": "disable"
         }
+      },
+      {
+        "type": "number",
+        "name": "AzureBilling.BillingCodeId",
+        "label": "Autotask billing code id for Azure charges (a customer can use its own)",
+        "condition": {
+          "field": "AzureBilling.Enabled",
+          "compareType": "is",
+          "compareValue": true,
+          "action": "disable"
+        }
+      },
+      {
+        "type": "textField",
+        "name": "AzureBilling.ChargeNameTemplate",
+        "label": "Autotask charge name. {rg} is the resource group; {license}, {subscription} and {customer} also work",
+        "placeholder": "Azure - {rg}",
+        "condition": {
+          "field": "AzureBilling.Enabled",
+          "compareType": "is",
+          "compareValue": true,
+          "action": "disable"
+        }
       }
     ]
   },
