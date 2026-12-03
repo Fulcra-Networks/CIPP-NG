@@ -242,6 +242,102 @@
     ]
   },
   {
+    "name": "Arrow Azure Billing",
+    "id": "AzureBilling",
+    "type": "AzureBilling",
+    "cat": "Billing & Invoicing",
+    "logo": "/assets/integrations/Arrow_Light.png",
+    "logoDark": "/assets/integrations/Arrow_Dark.png",
+    "description": "Enable the Arrow Azure Billing integration to bill clients' monthly Azure usage as Autotask contract charges.",
+    "helpText": "Fulcra custom integration. Requires the Autotask PSA integration. Each month, CIPP fetches the previous month's Azure usage from Arrow, totals it by subscription and resource group, and sends the mapped charges to Autotask contracts.",
+    "links": [
+      {
+        "name": "Arrow CSP",
+        "url": "https://www.arrow.com/globalecs/na/vendors/microsoft/microsoft-azure/"
+      }
+    ],
+    "SettingOptions": [
+      {
+        "type": "switch",
+        "name": "AzureBilling.Enabled",
+        "label": "Enable Integration"
+      },
+      {
+        "type": "textField",
+        "name": "AzureBilling.APIHost",
+        "label": "Arrow API base URL",
+        "placeholder": "https://xsp.arrow.com",
+        "required": true,
+        "condition": {
+          "field": "AzureBilling.Enabled",
+          "compareType": "is",
+          "compareValue": true,
+          "action": "disable"
+        }
+      },
+      {
+        "type": "password",
+        "name": "AzureBilling.APIAuthKey",
+        "label": "Arrow API Key",
+        "placeholder": "Enter your Arrow API key. Leave blank to keep your current key.",
+        "required": true,
+        "condition": {
+          "field": "AzureBilling.Enabled",
+          "compareType": "is",
+          "compareValue": true,
+          "action": "disable"
+        }
+      },
+      {
+        "type": "password",
+        "name": "AzureBilling.APIKey",
+        "label": "Arrow API Secret",
+        "placeholder": "Enter your Arrow API secret. Leave blank to keep your current secret.",
+        "required": true,
+        "condition": {
+          "field": "AzureBilling.Enabled",
+          "compareType": "is",
+          "compareValue": true,
+          "action": "disable"
+        }
+      },
+      {
+        "type": "textField",
+        "name": "AzureBilling.CompanyName",
+        "label": "Arrow MSP name (the connection is refused if the key belongs to another Arrow account)",
+        "condition": {
+          "field": "AzureBilling.Enabled",
+          "compareType": "is",
+          "compareValue": true,
+          "action": "disable"
+        }
+      },
+      {
+        "type": "textField",
+        "name": "AzureBilling.SKU",
+        "label": "Azure license SKUs, comma separated (default DZH318Z0BPS6:0001, Azure Plan)",
+        "condition": {
+          "field": "AzureBilling.Enabled",
+          "compareType": "is",
+          "compareValue": true,
+          "action": "disable"
+        }
+      },
+      {
+        "type": "number",
+        "name": "AzureBilling.PollSeconds",
+        "label": "Seconds between progress checks while fetching from Arrow (default 10)",
+        "placeholder": "10",
+        "condition": {
+          "field": "AzureBilling.Enabled",
+          "compareType": "is",
+          "compareValue": true,
+          "action": "disable"
+        }
+      }
+    ]
+  },
+  {
     "name": "Gradient",
     "id": "Gradient",
     "type": "Gradient",

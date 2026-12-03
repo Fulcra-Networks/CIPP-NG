@@ -190,6 +190,14 @@
     "RunOnProcessor": true
   },
   {
+    "Id": "720d88be-efd2-4a99-8480-a034e633af57",
+    "Command": "Start-AzureBillingExportPoller",
+    "Description": "Fulcra: finish Azure Billing fetches left running when the billing page was closed",
+    "Cron": "0 */5 * * * *",
+    "Priority": 12,
+    "RunOnProcessor": true
+  },
+  {
     "Id": "3fb9745b-08c9-411b-bfac-dc48087489d5",
     "Command": "Start-CIPPStatsTimer",
     "Description": "Timer to process CIPP stats",
