@@ -523,6 +523,131 @@ Describe 'Azure Billing override endpoints' {
     }
 }
 
+Describe 'Get-AzureBillingSentCharges' {
+    It 'reads a month NG never sent from the old record, splitting customer and group from the row key' {
+        Mock Get-CIPPAzDataTableEntity {
+            if ($Context -eq 'AzureBillingChargesSent') {
+                [pscustomobject]@{ PartitionKey = '2030-01-28'; RowKey = 'CUST1 - WEB - EU'; Customer = 'Customer One'; ContractId = 100; cost = 9; price = '10.08' }
+            }
+        }
+        $R = @(Get-AzureBillingSentCharges -Month '2030-01')
+        $R.Count | Should -Be 1
+        $R[0].month | Should -Be '2030-01'
+        $R[0].source | Should -Be 'Legacy'
+        $R[0].customerRef | Should -Be 'CUST1'
+        $R[0].group | Should -Be 'WEB - EU'
+        $R[0].price | Should -Be 10.08d
+        Should -Invoke Get-CIPPAzDataTableEntity -ParameterFilter { $Context -eq 'AzureBillingChargesSent' -and $Filter -eq "PartitionKey eq '2030-01-28'" } -Times 1 -Exactly
+    }
+
+    It 'prefers NG rows for a month NG sent, and leaves test runs out of the full list' {
+        Mock Get-CIPPAzDataTableEntity {
+            switch ($Context) {
+                'AzBillingRunCharges' { [pscustomobject]@{ PartitionKey = '2030-02'; RowKey = 'LIC1|WEB'; customerRef = 'CUST1'; cost = 1; price = 2; status = 'Sent' } }
+                'AzureBillingChargesSent' {
+                    [pscustomobject]@{ PartitionKey = '2030-01-28'; RowKey = 'CUST1 - WEB'; cost = 1; price = 1 }
+                    [pscustomobject]@{ PartitionKey = '2030-02-28'; RowKey = 'CUST1 - WEB'; cost = 1; price = 1 }
+                }
+            }
+        }
+        $R = @(Get-AzureBillingSentCharges)
+        $R.month | Should -Be @('2030-02', '2030-01')
+        $R.source | Should -Be @('NG', 'Legacy')
+        Should -Invoke Get-CIPPAzDataTableEntity -ParameterFilter { $Context -eq 'AzBillingRunCharges' -and $Filter -eq "PartitionKey lt 'A'" } -Times 1 -Exactly
+    }
+}
+
+Describe 'Invoke-ExecGetAzureBillingCharges' {
+    BeforeAll {
+        Mock Write-LogMessage {}
+        function Invoke-Review { param($Body) Invoke-ExecGetAzureBillingCharges -Request ([pscustomobject]@{ Params = @{ CIPPEndpoint = 'ExecGetAzureBillingCharges' }; Headers = @{}; Body = [pscustomobject]$Body }) }
+        $script:ReviewRun = [pscustomobject]@{ PartitionKey = '2030-02'; RowKey = 'run'; fetchState = 'Ready'; sendState = 'None' }
+    }
+
+    BeforeEach {
+        Mock Get-CIPPAzDataTableEntity {
+            switch ($Context) {
+                'AzBillingRuns' { $script:ReviewRun }
+                'Extensionsconfig' { [pscustomobject]@{ config = '{"AzureBilling":{"BillingCodeId":900}}' } }
+                'AzBillingCustomers' {
+                    [pscustomobject]@{ RowKey = 'CUST1'; customer = 'Customer One'; companyId = 10; contractId = 100 }
+                    [pscustomobject]@{ RowKey = 'CUST3'; customer = 'Customer Three'; companyId = 30; contractId = 300; sumGroup = $true }
+                }
+                'AzBillingRawCharges' {
+                    if ($Filter -eq "PartitionKey eq '2030-02'") {
+                        [pscustomobject]@{ PartitionKey = '2030-02'; licenseRef = 'LIC1'; customerRef = 'CUST1'; customer = 'Customer One'; group = 'web'; totalCustomer = 12; totalReseller = 10 }
+                        [pscustomobject]@{ PartitionKey = '2030-02'; licenseRef = 'LIC1'; customerRef = 'CUST1'; customer = 'Customer One'; group = 'new'; totalCustomer = 3; totalReseller = 2 }
+                        [pscustomobject]@{ PartitionKey = '2030-02'; licenseRef = 'LIC3'; customerRef = 'CUST3'; customer = 'Customer Three'; group = 'a'; totalCustomer = 5; totalReseller = 4 }
+                        [pscustomobject]@{ PartitionKey = '2030-02'; licenseRef = 'LIC3'; customerRef = 'CUST3'; customer = 'Customer Three'; group = 'b'; totalCustomer = 6; totalReseller = 5 }
+                        [pscustomobject]@{ PartitionKey = '2030-02'; licenseRef = 'LIC9'; customerRef = 'CUST9'; customer = 'Customer Nine'; group = 'x'; totalCustomer = 7; totalReseller = 6 }
+                    }
+                }
+                'AzureBillingRawCharges' {
+                    [pscustomobject]@{ PartitionKey = '2030-01'; licenseRef = 'LIC1'; group = 'WEB' }
+                    [pscustomobject]@{ PartitionKey = '2030-01'; licenseRef = 'LIC3'; group = 'A' }
+                    [pscustomobject]@{ PartitionKey = '2030-01'; licenseRef = 'LIC3'; group = 'B' }
+                }
+                'AzureBillingChargesSent' {
+                    if ($Filter -eq "PartitionKey eq '2030-01-28'") {
+                        [pscustomobject]@{ PartitionKey = '2030-01-28'; RowKey = 'CUST1 - WEB'; Customer = 'Customer One'; cost = 8; price = 10 }
+                        [pscustomobject]@{ PartitionKey = '2030-01-28'; RowKey = 'CUST2 - OLD'; Customer = 'Customer Two'; cost = 3; price = 4 }
+                    }
+                }
+            }
+        }
+    }
+
+    It 'refuses a malformed month, a month never fetched and a fetch that has not finished' {
+        (Invoke-Review @{ billMonth = '2030-13' }).StatusCode | Should -Be 400
+        $script:ReviewRun.fetchState = 'Requested'
+        (Invoke-Review @{ billMonth = '2030-02' }).StatusCode | Should -Be 400
+        $script:ReviewRun.fetchState = 'Ready'
+        Mock Get-CIPPAzDataTableEntity {}
+        (Invoke-Review @{ billMonth = '2030-02' }).StatusCode | Should -Be 404
+    }
+
+    It 'builds one send charge per charge key and totals each status' {
+        $R = Invoke-Review @{ billMonth = '2030-02' }
+        $R.StatusCode | Should -Be 200
+        $Send = @($R.Body.sendCharges)
+        $Send.chargeKey | Should -Be @('LIC1|WEB', 'LIC1|NEW', 'CUST3|300|SUM')
+        $Send[2].price | Should -Be 11.00d
+        $Send[2].groups | Should -Be @('LIC3|A', 'LIC3|B')
+        $R.Body.totals.price | Should -Be 26.00d
+        $R.Body.totals.unmappedSell | Should -Be 7d
+        $R.Body.totals.statusCounts.Mapped | Should -Be 4
+        $R.Body.totals.statusCounts.Unmapped | Should -Be 1
+    }
+
+    It 'flags groups not in the previous month, read from the old record when NG has none' {
+        $R = Invoke-Review @{ billMonth = '2030-02' }
+        ($R.Body.sendCharges | Where-Object chargeKey -EQ 'LIC1|NEW').isNew | Should -BeTrue
+        ($R.Body.sendCharges | Where-Object chargeKey -EQ 'LIC1|WEB').isNew | Should -BeFalse
+        Should -Invoke Get-CIPPAzDataTableEntity -ParameterFilter { $Context -eq 'AzureBillingRawCharges' -and $Filter -eq "PartitionKey eq '2030-01'" } -Times 1 -Exactly
+    }
+
+    It 'compares each customer with the charges sent last month, largest change first' {
+        $R = Invoke-Review @{ billMonth = '2030-02' }
+        $R.Body.previousSource | Should -Be 'Legacy'
+        $C = @($R.Body.comparison)
+        $C.customerRef | Should -Be @('CUST3', 'CUST1', 'CUST2')
+        $C[0].lastMonth | Should -BeNullOrEmpty
+        $C[0].changePct | Should -BeNullOrEmpty
+        $C[1].lastMonth | Should -Be 10d
+        $C[1].thisMonth | Should -Be 15d
+        $C[1].changePct | Should -Be 50.0d
+        $C[2].thisMonth | Should -Be 0d
+        $C[2].change | Should -Be (-4d)
+    }
+
+    It 'reports a month the old tool already sent' {
+        $R = Invoke-Review @{ billMonth = '2030-01' }
+        $R.StatusCode | Should -Be 200
+        $R.Body.run.sentSource | Should -Be 'Legacy'
+        $R.Body.run.sentTotal | Should -Be 14d
+    }
+}
+
 Describe 'Azure Billing history protection (D-043)' {
     It 'names a legacy AzureBilling* table only in the read-only legacy reader' {
         foreach ($File in $script:AzureBillingFiles) {

@@ -9,13 +9,14 @@ function Get-AzureBillingLegacyRows {
     #>
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)][ValidateSet('Mapping', 'ChargesSent')][string]$Table,
+        [Parameter(Mandatory)][ValidateSet('Mapping', 'ChargesSent', 'RawCharges')][string]$Table,
         [string]$Filter
     )
 
     $TableName = switch ($Table) {
         'Mapping' { 'AzureBillingMapping' }
         'ChargesSent' { 'AzureBillingChargesSent' }
+        'RawCharges' { 'AzureBillingRawCharges' }
     }
     $Context = Get-CIPPTable -TableName $TableName
     if ($Filter) { Get-CIPPAzDataTableEntity @Context -Filter $Filter } else { Get-CIPPAzDataTableEntity @Context }

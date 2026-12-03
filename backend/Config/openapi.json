@@ -27334,6 +27334,61 @@
         "x-cipp-any-tenant": true
       }
     },
+    "/api/ExecGetAzureBillingCharges": {
+      "post": {
+        "summary": "ExecGetAzureBillingCharges",
+        "operationId": "ExecGetAzureBillingCharges",
+        "tags": [
+          "Tools > Azure-Billing"
+        ],
+        "description": "Reviews a fetched Azure Billing month before it is sent: each resource group with its Autotask mapping and price, the charges Send would create, and a per-customer comparison with the charges sent for the previous month.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "billMonth": {
+                    "type": "string",
+                    "description": "Usage month to review, yyyy-MM."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "Not described statically: this endpoint returns the upstream response as-is, so its fields are determined by the upstream API rather than by CIPP. Call the endpoint to see the actual shape, or add a response schema in backend/Config/openapi-overrides."
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "CIPP.Extension.Read",
+        "x-cipp-any-tenant": true
+      }
+    },
     "/api/ExecGetBaselineWhatIfReportPdf": {
       "post": {
         "summary": "ExecGetBaselineWhatIfReportPdf",
@@ -52130,7 +52185,7 @@
         "tags": [
           "Tools > Azure-Billing"
         ],
-        "description": "Lists Azure Billing months: fetch state, Arrow totals (cost and sell), latest usage day, and whether the month was sent to Autotask.",
+        "description": "Lists Azure Billing months: fetch state, Arrow totals (cost and sell), latest usage day, and whether the month was sent to Autotask and for how much. sentSource says whether NG or the old billing tool (Legacy) sent it.",
         "responses": {
           "200": {
             "description": "Success",
