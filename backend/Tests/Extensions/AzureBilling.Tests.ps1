@@ -499,6 +499,21 @@ Describe 'Azure Billing override endpoints' {
     BeforeEach {
         $script:Added = [System.Collections.Generic.List[object]]::new()
         Mock Add-CIPPAzDataTableEntity { $script:Added.Add($Entity) }
+        Mock Get-CIPPAzDataTableEntity -ParameterFilter { $Context -eq 'AzBillingExports' } {
+            [pscustomobject]@{ PartitionKey = '2026-10'; RowKey = 'LIC1'; customerRef = 'OLD1'; customer = 'Old' }
+            [pscustomobject]@{ PartitionKey = '2026-11'; RowKey = 'LIC1'; customerRef = 'CUST1'; customer = 'One' }
+        }
+    }
+
+    It 'refuses a license that belongs to another customer, or that was never fetched' {
+        $R = Invoke-Endpoint 'Invoke-ExecSetAzureBillingOverride' @{ licenseRef = 'LIC1'; group = '*'; customerRef = 'OLD1'; exclude = $true }
+        $R.StatusCode | Should -Be 400
+        $R.Body.Results | Should -BeLike '*belongs to Arrow customer CUST1 (One)*'
+        Mock Get-CIPPAzDataTableEntity -ParameterFilter { $Context -eq 'AzBillingExports' } {}
+        $R = Invoke-Endpoint 'Invoke-ExecSetAzureBillingOverride' @{ licenseRef = 'LIC9'; group = '*'; customerRef = 'CUST1'; exclude = $true }
+        $R.StatusCode | Should -Be 400
+        $R.Body.Results | Should -BeLike '*not in any Arrow fetch*'
+        $script:Added.Count | Should -Be 0
     }
 
     It 'stores only the fields given, under the upper-case group key' {

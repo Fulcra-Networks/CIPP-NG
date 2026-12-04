@@ -55,6 +55,16 @@ function Invoke-ExecSetAzureBillingOverride {
     }
 
     try {
+        # The license must belong to the customer, as the latest Arrow fetch of it says.
+        $ExportTable = Get-CIPPTable -TableName 'AzBillingExports'
+        $Owner = @(Get-CIPPAzDataTableEntity @ExportTable -Filter "RowKey eq '$LicenseRef'" -Property PartitionKey, RowKey, customerRef, customer) |
+            Sort-Object -Property PartitionKey -Descending | Select-Object -First 1
+        if (-not $Owner) {
+            throw [System.ArgumentException]::new("License $LicenseRef is not in any Arrow fetch. Fetch a month that includes it first.")
+        }
+        if ("$($Owner.customerRef)" -ne $CustomerRef) {
+            throw [System.ArgumentException]::new("License $LicenseRef belongs to Arrow customer $($Owner.customerRef) ($($Owner.customer)), not $CustomerRef.")
+        }
         if ($ContractId) {
             $Contracts = @(Get-AutotaskCompanyContracts -CompanyId $CompanyId)
             if ($Contracts.Count -eq 1 -and $null -eq $Contracts[0].id -and "$($Contracts[0].name)" -like 'Could not get*') { throw "$($Contracts[0].name)" }
