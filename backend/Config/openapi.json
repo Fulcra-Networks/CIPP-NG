@@ -17193,6 +17193,160 @@
         "x-cipp-any-tenant": true
       }
     },
+    "/api/ExecAzureBillingResetTest": {
+      "post": {
+        "summary": "ExecAzureBillingResetTest",
+        "operationId": "ExecAzureBillingResetTest",
+        "tags": [
+          "Tools > Azure-Billing"
+        ],
+        "description": "Clears the record of an Azure Billing test send for a month, so the month can be test-sent again. Only test sends are touched; the real month is never changed. The test charges already in Autotask are listed so they can be deleted from the test contract by hand.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "billMonth": {
+                    "type": "string",
+                    "description": "Usage month whose test send is cleared, yyyy-MM."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "Not described statically: this endpoint returns the upstream response as-is, so its fields are determined by the upstream API rather than by CIPP. Call the endpoint to see the actual shape, or add a response schema in backend/Config/openapi-overrides."
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          },
+          "409": {
+            "description": "Conflict - the resource already exists or is in a conflicting state"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "CIPP.Extension.ReadWrite",
+        "x-cipp-any-tenant": true
+      }
+    },
+    "/api/ExecAzureBillingSend": {
+      "post": {
+        "summary": "ExecAzureBillingSend",
+        "operationId": "ExecAzureBillingSend",
+        "tags": [
+          "Tools > Azure-Billing"
+        ],
+        "description": "Sends a fetched Azure Billing month to Autotask: one contract charge per charge shown in the review (ExecGetAzureBillingCharges). A month already sent, by CIPP or by the old billing tool, is refused. A month partly sent retries only the charges that did not go through. In test mode (a test contract is set in the integration settings) every charge goes to the test contract, named [TEST], and the month itself stays unsent.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "billMonth": {
+                    "type": "string",
+                    "description": "Usage month to send, yyyy-MM."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "Derived from the fields the endpoint selects onto each record. The response may carry more; these are the ones known to exist.",
+                  "properties": {
+                    "billingCodeID": {
+                      "x-cipp-field-source": "backend"
+                    },
+                    "chargeType": {
+                      "x-cipp-field-source": "backend"
+                    },
+                    "contractID": {
+                      "x-cipp-field-source": "backend"
+                    },
+                    "datePurchased": {
+                      "x-cipp-field-source": "backend"
+                    },
+                    "isBillableToCompany": {
+                      "x-cipp-field-source": "backend"
+                    },
+                    "name": {
+                      "x-cipp-field-source": "backend"
+                    },
+                    "status": {
+                      "x-cipp-field-source": "backend"
+                    },
+                    "unitCost": {
+                      "x-cipp-field-source": "backend"
+                    },
+                    "unitPrice": {
+                      "x-cipp-field-source": "backend"
+                    },
+                    "unitQuantity": {
+                      "x-cipp-field-source": "backend"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "207": {
+            "description": "Partial success - some items failed; per-item results are in the body"
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          },
+          "409": {
+            "description": "Conflict - the resource already exists or is in a conflicting state"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "CIPP.Extension.ReadWrite",
+        "x-cipp-any-tenant": true
+      }
+    },
     "/api/ExecBackendURLs": {
       "get": {
         "summary": "ExecBackendURLs",
@@ -52201,6 +52355,9 @@
                         "type": "number",
                         "x-cipp-field-source": "storage"
                       },
+                      "chargeCount": {
+                        "x-cipp-field-source": "storage"
+                      },
                       "ETag": {
                         "type": "string",
                         "x-cipp-field-source": "storage"
@@ -52224,6 +52381,9 @@
                         "type": "number",
                         "x-cipp-field-source": "storage"
                       },
+                      "pricingBasis": {
+                        "x-cipp-field-source": "storage"
+                      },
                       "reachesMonthEnd": {
                         "x-cipp-field-source": "storage"
                       },
@@ -52244,6 +52404,19 @@
                         "x-cipp-field-source": "storage"
                       },
                       "sendState": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "sentAt": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "sentBy": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "sentTotal": {
+                        "type": "number",
+                        "x-cipp-field-source": "storage"
+                      },
+                      "testContractId": {
                         "x-cipp-field-source": "storage"
                       },
                       "Timestamp": {

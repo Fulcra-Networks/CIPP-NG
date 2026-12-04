@@ -14,7 +14,7 @@ function Invoke-ListAzureBillingRuns {
 
     try {
         $RunTable = Get-CIPPTable -TableName 'AzBillingRuns'
-        $Runs = @(Get-CIPPAzDataTableEntity @RunTable -Filter "RowKey eq 'run'")
+        $Runs = @(Get-CIPPAzDataTableEntity @RunTable -Filter "RowKey eq 'run' and PartitionKey lt 'A'")
         $SentByMonth = @{}
         foreach ($Sent in @(Get-AzureBillingSentCharges)) {
             if ($Sent.status -ne 'Sent') { continue }

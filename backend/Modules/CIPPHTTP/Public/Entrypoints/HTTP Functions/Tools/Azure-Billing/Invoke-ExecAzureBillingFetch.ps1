@@ -31,7 +31,7 @@ function Invoke-ExecAzureBillingFetch {
         }
         $RunTable = Get-CIPPTable -TableName 'AzBillingRuns'
         $Run = Get-CIPPAzDataTableEntity @RunTable -Filter "PartitionKey eq '$Month' and RowKey eq 'run'"
-        if ($Run.sendState -eq 'Sent' -or $Run.sendState -eq 'Partial') {
+        if ($Run.sendState -eq 'Sent' -or $Run.sendState -eq 'Partial' -or $Run.sendState -eq 'Sending') {
             return ([HttpResponseContext]@{
                     StatusCode = [HttpStatusCode]::Conflict
                     Body       = @{ Results = "$Month was already sent to Autotask on $($Run.sentAt) by $($Run.sentBy). A sent month cannot be fetched again." }

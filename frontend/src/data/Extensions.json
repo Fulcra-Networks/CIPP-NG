@@ -357,6 +357,17 @@
           "compareValue": true,
           "action": "disable"
         }
+      },
+      {
+        "type": "number",
+        "name": "AzureBilling.TestContractId",
+        "label": "Test mode: Autotask contract id. While set, Send puts every charge on this contract, named [TEST], and the month stays unbilled. Clear it to bill for real",
+        "condition": {
+          "field": "AzureBilling.Enabled",
+          "compareType": "is",
+          "compareValue": true,
+          "action": "disable"
+        }
       }
     ]
   },

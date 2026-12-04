@@ -16,6 +16,16 @@ BeforeAll {
     function Remove-AzDataTableEntity { [CmdletBinding()] param($Context, $Entity, [switch]$Force) }
     function New-CIPPAzStorageRequest { [CmdletBinding()] param($Service, $Resource, $Component, $QueryParams, $Method, $Body, $ContentType) }
     function Get-ExtensionAPIKey { param($Extension) }
+    function Get-AutotaskToken { param($Configuration) }
+    function Get-AutotaskAPIResource { [CmdletBinding()] param($Resource, $SearchQuery, $ID) }
+    function New-AutotaskAPIResource { [CmdletBinding()] param($Resource, $ParentId, $Body) }
+    function Get-NormalizedError { param($Message) $Message }
+    function Get-CippBulkStatusCode {
+        param([int]$Total, [int]$Failed)
+        if ($Failed -le 0) { return [System.Net.HttpStatusCode]::OK }
+        if ($Failed -ge $Total) { return [System.Net.HttpStatusCode]::InternalServerError }
+        [System.Net.HttpStatusCode]::MultiStatus
+    }
     function ConvertTo-CIPPODataFilterValue { param($Value, $Type) "$Value".Replace("'", "''") }
     function Write-LogMessage { param($API, $tenant, $message, $sev, $LogData, $headers) }
     function Get-CippException { param($Exception) [pscustomobject]@{ NormalizedError = $Exception.Exception.Message } }
@@ -617,6 +627,7 @@ Describe 'Invoke-ExecGetAzureBillingCharges' {
         $R.Body.totals.unmappedSell | Should -Be 7d
         $R.Body.totals.statusCounts.Mapped | Should -Be 4
         $R.Body.totals.statusCounts.Unmapped | Should -Be 1
+        $R.Body.testMode.enabled | Should -BeFalse
     }
 
     It 'flags groups not in the previous month, read from the old record when NG has none' {
@@ -645,6 +656,217 @@ Describe 'Invoke-ExecGetAzureBillingCharges' {
         $R.StatusCode | Should -Be 200
         $R.Body.run.sentSource | Should -Be 'Legacy'
         $R.Body.run.sentTotal | Should -Be 14d
+    }
+}
+
+Describe 'Invoke-ExecAzureBillingSend' {
+    BeforeAll {
+        Mock Write-LogMessage {}
+        function Invoke-Send { param($Body) Invoke-ExecAzureBillingSend -Request ([pscustomobject]@{ Params = @{ CIPPEndpoint = 'ExecAzureBillingSend' }; Headers = @{ 'x-ms-client-principal-name' = 'tech@example.test' }; Body = [pscustomobject]$Body }) }
+    }
+
+    BeforeEach {
+        [System.Environment]::SetEnvironmentVariable('WEBSITE_INSTANCE_ID', 'instance1')
+        $script:ConfigJson = '{"AzureBilling":{"Enabled":true,"BillingCodeId":900}}'
+        $script:Runs = @{ '2030-02' = @{ PartitionKey = '2030-02'; RowKey = 'run'; fetchState = 'Ready'; sendState = 'None'; reachesMonthEnd = $true; totalsStable = $true; usageMax = '2030-02-28'; ETag = 'e1' } }
+        $script:ChargeRows = [ordered]@{}
+        $script:Legacy = @()
+        $script:EtagConflict = $false
+        $script:FailContract = $null
+        $script:Found = @()
+        $script:Posted = [System.Collections.Generic.List[object]]::new()
+        $script:NextId = 5000
+
+        Mock Get-AutotaskToken {}
+        Mock Get-AutotaskAPIResource { $script:Found }
+        Mock New-AutotaskAPIResource {
+            if ("$ParentId" -eq "$script:FailContract") { throw 'Autotask refused the charge.' }
+            $script:Posted.Add(@{ ParentId = $ParentId; Body = $Body })
+            $script:NextId++
+            [pscustomobject]@{ itemId = $script:NextId }
+        }
+        Mock Get-CIPPAzDataTableEntity {
+            $Pk = if ($Filter -match "PartitionKey eq '([^']+)'") { $Matches[1] }
+            switch ($Context) {
+                'Extensionsconfig' { [pscustomobject]@{ config = $script:ConfigJson } }
+                'AzBillingRuns' { if ($script:Runs[$Pk]) { [pscustomobject]$script:Runs[$Pk] } }
+                'AzBillingRunCharges' { foreach ($Row in $script:ChargeRows.Values) { if ($Row.PartitionKey -eq $Pk) { [pscustomobject]$Row } } }
+                'AzBillingCustomers' {
+                    [pscustomobject]@{ RowKey = 'CUST1'; customer = 'Customer One'; companyId = 10; contractId = 100 }
+                    [pscustomobject]@{ RowKey = 'CUST3'; customer = 'Customer Three'; companyId = 30; contractId = 300; sumGroup = $true }
+                }
+                'AzBillingRawCharges' {
+                    if ($Pk -eq '2030-02') {
+                        [pscustomobject]@{ PartitionKey = '2030-02'; licenseRef = 'LIC1'; customerRef = 'CUST1'; customer = 'Customer One'; group = 'web'; totalCustomer = 12; totalReseller = 10 }
+                        [pscustomobject]@{ PartitionKey = '2030-02'; licenseRef = 'LIC1'; customerRef = 'CUST1'; customer = 'Customer One'; group = 'new'; totalCustomer = 3; totalReseller = 2 }
+                        [pscustomobject]@{ PartitionKey = '2030-02'; licenseRef = 'LIC3'; customerRef = 'CUST3'; customer = 'Customer Three'; group = 'a'; totalCustomer = 5; totalReseller = 4 }
+                        [pscustomobject]@{ PartitionKey = '2030-02'; licenseRef = 'LIC3'; customerRef = 'CUST3'; customer = 'Customer Three'; group = 'b'; totalCustomer = 6; totalReseller = 5 }
+                        [pscustomobject]@{ PartitionKey = '2030-02'; licenseRef = 'LIC9'; customerRef = 'CUST9'; customer = 'Customer Nine'; group = 'x'; totalCustomer = 7; totalReseller = 6 }
+                    }
+                }
+                'AzureBillingChargesSent' { $script:Legacy }
+            }
+        }
+        Mock Add-CIPPAzDataTableEntity {
+            foreach ($Item in @($Entity)) {
+                if ($Context -eq 'AzBillingRunCharges') { $script:ChargeRows["$($Item.PartitionKey)|$($Item.RowKey)"] = @{} + $Item }
+                if ($Context -eq 'AzBillingRuns') { $script:Runs[$Item.PartitionKey] = @{ ETag = 'new' } + $Item }
+            }
+        }
+        Mock Update-AzDataTableEntity {
+            if ($Entity.ETag -and $script:EtagConflict) { throw 'Precondition failed' }
+            $Target = if ($Context -eq 'AzBillingRuns') { $script:Runs[$Entity.PartitionKey] } else { $script:ChargeRows["$($Entity.PartitionKey)|$($Entity.RowKey)"] }
+            foreach ($Key in $Entity.Keys) { if ($Key -ne 'ETag') { $Target[$Key] = $Entity[$Key] } }
+        }
+        Mock Remove-AzDataTableEntity {
+            foreach ($Item in @($Entity)) {
+                if ($Context -eq 'AzBillingRunCharges') { $script:ChargeRows.Remove("$($Item.PartitionKey)|$($Item.RowKey)") }
+                if ($Context -eq 'AzBillingRuns') { $script:Runs.Remove($Item.PartitionKey) }
+            }
+        }
+    }
+
+    AfterEach {
+        [System.Environment]::SetEnvironmentVariable('WEBSITE_INSTANCE_ID', $null)
+    }
+
+    It 'sends one Autotask charge per charge key and marks the month Sent' {
+        $R = Invoke-Send @{ billMonth = '2030-02' }
+        $R.StatusCode | Should -Be 200
+        $R.Body.sendState | Should -Be 'Sent'
+        $R.Body.sentTotal | Should -Be 26d
+        $script:Posted.Count | Should -Be 3
+        $Web = ($script:Posted | Where-Object { $_.Body.name -eq 'Azure - WEB' }).Body
+        $Web.contractID | Should -Be 100
+        $Web.billingCodeID | Should -Be 900
+        $Web.unitCost | Should -Be 10d
+        $Web.unitPrice | Should -Be 12d
+        $Web.datePurchased | Should -Be '2030-02-28T00:00:00'
+        $Web.chargeType | Should -Be 1
+        $Web.status | Should -Be 6
+        ($script:Posted | Where-Object { $_.ParentId -eq '300' }).Body.unitPrice | Should -Be 11d
+        $script:Runs['2030-02'].sendState | Should -Be 'Sent'
+        $script:Runs['2030-02'].sentBy | Should -Be 'tech@example.test'
+        @($script:ChargeRows.Values | Where-Object { $_.status -eq 'Sent' -and $_.autotaskChargeId }).Count | Should -Be 3
+    }
+
+    It 'refuses a month already sent, and a send already running' {
+        $null = Invoke-Send @{ billMonth = '2030-02' }
+        $script:Posted.Clear()
+        (Invoke-Send @{ billMonth = '2030-02' }).StatusCode | Should -Be 409
+        $script:Runs['2030-02'].sendState = 'Sending'
+        $script:Runs['2030-02'].sendStartedAt = [datetime]::UtcNow.ToString('o')
+        (Invoke-Send @{ billMonth = '2030-02' }).StatusCode | Should -Be 409
+        $script:Posted.Count | Should -Be 0
+    }
+
+    It 'refuses a month the old billing tool already sent' {
+        $script:Legacy = @([pscustomobject]@{ PartitionKey = '2030-02-28'; RowKey = 'CUST1 - WEB'; Customer = 'Customer One'; cost = 10; price = 12 })
+        (Invoke-Send @{ billMonth = '2030-02' }).StatusCode | Should -Be 409
+        Should -Invoke New-AutotaskAPIResource -Times 0 -Exactly
+    }
+
+    It 'refuses a month whose usage may not be final' {
+        $script:Runs['2030-02'].totalsStable = $null
+        (Invoke-Send @{ billMonth = '2030-02' }).StatusCode | Should -Be 400
+        Should -Invoke New-AutotaskAPIResource -Times 0 -Exactly
+    }
+
+    It 'only sends in test mode when not hosted in Azure' {
+        [System.Environment]::SetEnvironmentVariable('WEBSITE_INSTANCE_ID', $null)
+        (Invoke-Send @{ billMonth = '2030-02' }).StatusCode | Should -Be 400
+        Should -Invoke New-AutotaskAPIResource -Times 0 -Exactly
+        $script:Runs['2030-02'].sendState | Should -Be 'None'
+    }
+
+    It 'redirects every charge to the test contract and leaves the real month unsent' {
+        [System.Environment]::SetEnvironmentVariable('WEBSITE_INSTANCE_ID', $null)
+        $script:ConfigJson = '{"AzureBilling":{"Enabled":true,"BillingCodeId":900,"TestContractId":777}}'
+        $script:Legacy = @([pscustomobject]@{ PartitionKey = '2030-02-28'; RowKey = 'CUST1 - WEB'; Customer = 'Customer One'; cost = 10; price = 12 })
+        $script:Runs['2030-02'].totalsStable = $null
+        $R = Invoke-Send @{ billMonth = '2030-02' }
+        $R.StatusCode | Should -Be 200
+        $R.Body.testMode | Should -BeTrue
+        $script:Posted.ParentId | Sort-Object -Unique | Should -Be '777'
+        $script:Posted.Body.contractID | Sort-Object -Unique | Should -Be 777
+        $script:Posted.Body.name | Should -Be @('[TEST] Azure - WEB', '[TEST] Azure - NEW', '[TEST] Azure - All resource groups')
+        $script:Runs['2030-02'].sendState | Should -Be 'None'
+        $script:Runs['TEST-2030-02'].sendState | Should -Be 'Sent'
+        $script:Runs['TEST-2030-02'].testContractId | Should -Be '777'
+        @($script:ChargeRows.Keys | Where-Object { $_ -notlike 'TEST-2030-02|*' }).Count | Should -Be 0
+        ($script:ChargeRows['TEST-2030-02|LIC1|WEB']).mappedContractId | Should -Be '100'
+    }
+
+    It 'marks the month Partial when a charge fails, then retries only that charge' {
+        $script:FailContract = 300
+        $R = Invoke-Send @{ billMonth = '2030-02' }
+        $R.StatusCode | Should -Be 207
+        $R.Body.sendState | Should -Be 'Partial'
+        $script:ChargeRows['2030-02|CUST3|300|SUM'].status | Should -Be 'Failed'
+        $script:Posted.Count | Should -Be 2
+
+        $script:FailContract = $null
+        $script:Posted.Clear()
+        $R = Invoke-Send @{ billMonth = '2030-02' }
+        $R.StatusCode | Should -Be 200
+        $R.Body.sendState | Should -Be 'Sent'
+        $R.Body.sentTotal | Should -Be 26d
+        $script:Posted.Count | Should -Be 1
+        $script:Posted[0].ParentId | Should -Be '300'
+        Should -Invoke Get-AutotaskAPIResource -Times 1 -Exactly
+    }
+
+    It 'does not create a charge again when Autotask already has it' {
+        $script:Runs['2030-02'].sendState = 'Partial'
+        $script:ChargeRows['2030-02|LIC1|WEB'] = @{ PartitionKey = '2030-02'; RowKey = 'LIC1|WEB'; status = 'Pending'; contractId = '100'; billingCodeId = '900'; billable = $true; chargeName = 'Azure - WEB'; cost = 10.0; price = 12.0; datePurchased = '2030-02-28T00:00:00' }
+        $script:Found = @([pscustomobject]@{ id = 4242; name = 'Azure - WEB'; datePurchased = '2030-02-28T00:00:00Z' })
+        $R = Invoke-Send @{ billMonth = '2030-02' }
+        $R.Body.sendState | Should -Be 'Sent'
+        Should -Invoke New-AutotaskAPIResource -Times 0 -Exactly
+        $script:ChargeRows['2030-02|LIC1|WEB'].autotaskChargeId | Should -Be '4242'
+    }
+
+    It 'refuses when another send claims the month first' {
+        $script:EtagConflict = $true
+        (Invoke-Send @{ billMonth = '2030-02' }).StatusCode | Should -Be 409
+        Should -Invoke New-AutotaskAPIResource -Times 0 -Exactly
+    }
+}
+
+Describe 'Invoke-ExecAzureBillingResetTest' {
+    BeforeAll {
+        Mock Write-LogMessage {}
+        function Invoke-Reset { param($Body) Invoke-ExecAzureBillingResetTest -Request ([pscustomobject]@{ Params = @{ CIPPEndpoint = 'ExecAzureBillingResetTest' }; Headers = @{}; Body = [pscustomobject]$Body }) }
+    }
+
+    BeforeEach {
+        $script:Removed = [System.Collections.Generic.List[object]]::new()
+        Mock Remove-AzDataTableEntity { $script:Removed.Add(@{ Table = $Context; Entity = $Entity }) }
+        Mock Get-CIPPAzDataTableEntity {
+            switch ($Context) {
+                'AzBillingRuns' { if ($Filter -eq "PartitionKey eq 'TEST-2030-02' and RowKey eq 'run'") { [pscustomobject]@{ PartitionKey = 'TEST-2030-02'; RowKey = 'run'; sendState = 'Sent' } } }
+                'AzBillingRunCharges' {
+                    if ($Filter -eq "PartitionKey eq 'TEST-2030-02'") {
+                        [pscustomobject]@{ PartitionKey = 'TEST-2030-02'; RowKey = 'LIC1|WEB'; status = 'Sent'; autotaskChargeId = '5001'; chargeName = '[TEST] Azure - WEB'; contractId = '777' }
+                        [pscustomobject]@{ PartitionKey = 'TEST-2030-02'; RowKey = 'LIC1|NEW'; status = 'Failed'; chargeName = '[TEST] Azure - NEW'; contractId = '777' }
+                    }
+                }
+            }
+        }
+    }
+
+    It 'clears only the test send and lists the test charges to delete in Autotask' {
+        $R = Invoke-Reset @{ billMonth = '2030-02' }
+        $R.StatusCode | Should -Be 200
+        $R.Body.autotaskChargeIds | Should -Be @('5001')
+        $R.Body.Results | Should -Match '5001'
+        foreach ($Call in $script:Removed) { foreach ($Item in @($Call.Entity)) { $Item.PartitionKey | Should -Be 'TEST-2030-02' } }
+        $script:Removed.Count | Should -Be 2
+    }
+
+    It 'returns 404 when no test send is recorded' {
+        (Invoke-Reset @{ billMonth = '2030-03' }).StatusCode | Should -Be 404
+        $script:Removed.Count | Should -Be 0
     }
 }
 

@@ -31,20 +31,8 @@ function Invoke-ExecGetAzureBillingCharges {
 
         $ConfigTable = Get-CIPPTable -TableName Extensionsconfig
         $Configuration = (Get-CIPPAzDataTableEntity @ConfigTable -Filter "PartitionKey eq 'CippExtensions' and RowKey eq 'Config'").config | ConvertFrom-Json -Depth 10
-        $CustomerTable = Get-CIPPTable -TableName 'AzBillingCustomers'
-        $Links = @(Get-CIPPAzDataTableEntity @CustomerTable)
-        $OverrideTable = Get-CIPPTable -TableName 'AzBillingOverrides'
-        $Overrides = @(Get-CIPPAzDataTableEntity @OverrideTable)
-        $RawTable = Get-CIPPTable -TableName 'AzBillingRawCharges'
-        $RawRows = @(Get-CIPPAzDataTableEntity @RawTable -Filter "PartitionKey eq '$Month'")
-
-        $PreviousRaw = @(Get-CIPPAzDataTableEntity @RawTable -Filter "PartitionKey eq '$PreviousMonth'" -Property PartitionKey, RowKey, licenseRef, group)
-        if ($PreviousRaw.Count -eq 0) { $PreviousRaw = @(Get-AzureBillingLegacyRows -Table RawCharges -Filter "PartitionKey eq '$PreviousMonth'") }
-        $PreviousGroups = [System.Collections.Generic.HashSet[string]]::new()
-        foreach ($Row in $PreviousRaw) { $null = $PreviousGroups.Add("$($Row.licenseRef)|$(ConvertTo-AzureBillingGroupKey -Group $Row.group)") }
-        $Charges = @(Get-AzureBillingMappedCharges -RawRows $RawRows -Customers $Links -Overrides $Overrides -Configuration $Configuration.AzureBilling -PreviousGroups $PreviousGroups)
-
-        $SendCharges = [ordered]@{}
+        $Resolved = Get-AzureBillingSendCharges -Month $Month -Configuration $Configuration.AzureBilling -FlagNew
+        $Charges = @($Resolved.Charges)
         $ThisMonth = @{}
         $Names = @{}
         $StatusCounts = [ordered]@{ Mapped = 0; Unmapped = 0; Excluded = 0; Disabled = 0; Informational = 0 }
@@ -58,30 +46,6 @@ function Invoke-ExecGetAzureBillingCharges {
             if ($Charge.status -ne 'Mapped') { continue }
             $Price += $Charge.price
             $ThisMonth["$($Charge.customerRef)"] = [decimal]$ThisMonth["$($Charge.customerRef)"] + $Charge.price
-            $Send = $SendCharges[$Charge.chargeKey]
-            if (-not $Send) {
-                $Send = [ordered]@{
-                    chargeKey     = $Charge.chargeKey
-                    customerRef   = $Charge.customerRef
-                    customer      = $Charge.customer
-                    companyId     = $Charge.companyId
-                    contractId    = $Charge.contractId
-                    billingCodeId = $Charge.billingCodeId
-                    billable      = $Charge.billable
-                    chargeName    = $Charge.chargeName
-                    cost          = [decimal]0
-                    sell          = [decimal]0
-                    price         = [decimal]0
-                    isNew         = $false
-                    groups        = [System.Collections.Generic.List[string]]::new()
-                }
-                $SendCharges[$Charge.chargeKey] = $Send
-            }
-            $Send.cost += $Charge.cost
-            $Send.sell += $Charge.sell
-            $Send.price += $Charge.price
-            if ($Charge.isNew) { $Send.isNew = $true }
-            $Send.groups.Add("$($Charge.licenseRef)|$($Charge.groupKey)")
         }
 
         $Previous = @(Get-AzureBillingSentCharges -Month $PreviousMonth)
@@ -114,11 +78,21 @@ function Invoke-ExecGetAzureBillingCharges {
             }
         }
 
+        $TestContractId = "$($Configuration.AzureBilling.TestContractId)".Trim()
+        $TestRun = if ($TestContractId) { Get-CIPPAzDataTableEntity @RunTable -Filter "PartitionKey eq 'TEST-$Month' and RowKey eq 'run'" }
+
         $StatusCode = [HttpStatusCode]::OK
         $Body = [ordered]@{
             month          = $Month
             previousMonth  = $PreviousMonth
             previousSource = $PreviousSource
+            testMode       = [ordered]@{
+                enabled    = [bool]$TestContractId
+                contractId = if ($TestContractId) { $TestContractId } else { $null }
+                sendState  = if ($TestRun) { $TestRun.sendState } else { $null }
+                sentBy     = $TestRun.sentBy
+                sentAt     = $TestRun.sentAt
+            }
             run            = [ordered]@{
                 fetchState      = $Run.fetchState
                 sendState       = $Run.sendState
@@ -135,11 +109,11 @@ function Invoke-ExecGetAzureBillingCharges {
                 sell         = [decimal]::Round($Sell, 2, [MidpointRounding]::AwayFromZero)
                 price        = $Price
                 unmappedSell = [decimal]::Round($UnmappedSell, 2, [MidpointRounding]::AwayFromZero)
-                chargeCount  = $SendCharges.Count
+                chargeCount  = @($Resolved.SendCharges).Count
                 statusCounts = $StatusCounts
             }
             charges        = @($Charges | Sort-Object customer, licenseRef, groupKey)
-            sendCharges    = @(foreach ($Send in $SendCharges.Values) { [pscustomobject]$Send })
+            sendCharges    = @($Resolved.SendCharges)
             comparison     = @($Comparison | Sort-Object { [math]::Abs($_.change) } -Descending)
         }
     } catch {

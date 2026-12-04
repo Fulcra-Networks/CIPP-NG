@@ -65,7 +65,16 @@ Function Invoke-ExecExtensionTest {
                 }
                 $ArrowHeaders = Get-AzureBillingToken -Configuration $Configuration.AzureBilling -Validate
                 $ArrowLicenses = @(Get-ArrowAzureLicenses -Configuration $Configuration.AzureBilling -Headers $ArrowHeaders)
-                $Results = [pscustomobject]@{'Results' = "Successfully Connected to Arrow ($($ArrowLicenses.Count) Azure licenses)" }
+                $TestContractId = "$($Configuration.AzureBilling.TestContractId)".Trim()
+                $TestText = ''
+                if ($TestContractId) {
+                    if ($TestContractId -notmatch '^\d+$') { throw [System.ArgumentException]::new('The test contract must be an Autotask contract id (a whole number).') }
+                    Get-AutotaskToken
+                    $TestContract = Get-AutotaskAPIResource -Resource Contracts -ID $TestContractId -ErrorAction Stop
+                    if (-not $TestContract) { throw [System.Management.Automation.ItemNotFoundException]::new("Autotask has no contract $TestContractId for test mode.") }
+                    $TestText = ". Test mode is on: Send puts every charge on Autotask contract $TestContractId ($($TestContract.contractName))"
+                }
+                $Results = [pscustomobject]@{'Results' = "Successfully Connected to Arrow ($($ArrowLicenses.Count) Azure licenses)$TestText" }
             }
             'Gradient' {
                 $GradientToken = Get-GradientToken -Configuration $Configuration.Gradient
