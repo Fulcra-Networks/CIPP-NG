@@ -153,11 +153,14 @@ function Invoke-ExecAzureBillingSend {
             $Update = @{ PartitionKey = $RunKey; RowKey = $Charge.RowKey; attemptedAt = [datetime]::UtcNow.ToString('o') }
             try {
                 $ChargeId = $null
+                $Verb = 'Sent'
                 if ($Retry) {
                     # A charge Autotask created before the earlier attempt could record it must not be created twice.
                     $Query = @{ filter = @(@{ op = 'eq'; field = 'contractID'; value = [long]$Charge.contractId }, @{ op = 'eq'; field = 'name'; value = $Name }) } | ConvertTo-Json -Depth 5 -Compress
                     foreach ($Found in @(Get-AutotaskAPIResource -Resource ContractCharges -SearchQuery ([uri]::EscapeDataString($Query)) -ErrorAction Stop)) {
-                        if ("$($Found.datePurchased)".StartsWith($Month)) { $ChargeId = $Found.id; break }
+                        $Purchased = $Found.datePurchased
+                        $PurchasedMonth = if ($Purchased -is [datetime]) { $Purchased.ToUniversalTime().ToString('yyyy-MM') } else { "$Purchased" -replace '^(\d{4}-\d{2}).*$', '$1' }
+                        if ($PurchasedMonth -eq $Month) { $ChargeId = $Found.id; $Verb = "Found already in Autotask (charge $ChargeId):"; break }
                     }
                 }
                 if (-not $ChargeId) {
@@ -182,7 +185,7 @@ function Invoke-ExecAzureBillingSend {
                 $Update.sentAt = [datetime]::UtcNow.ToString('o')
                 $Update.error = ''
                 $SentTotal += $Price
-                $Results.Add(@{ resultText = "Sent $Name to contract $($Charge.contractId): `$$Price"; state = 'success' })
+                $Results.Add(@{ resultText = "$Verb $Name on contract $($Charge.contractId): `$$Price"; state = 'success' })
             } catch {
                 $ErrorText = if ($_.ErrorDetails.Message) { Get-NormalizedError -Message $_.ErrorDetails.Message } else { $_.Exception.Message }
                 $Update.status = 'Failed'

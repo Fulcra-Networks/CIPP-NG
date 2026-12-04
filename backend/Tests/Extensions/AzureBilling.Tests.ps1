@@ -819,7 +819,8 @@ Describe 'Invoke-ExecAzureBillingSend' {
     It 'does not create a charge again when Autotask already has it' {
         $script:Runs['2030-02'].sendState = 'Partial'
         $script:ChargeRows['2030-02|LIC1|WEB'] = @{ PartitionKey = '2030-02'; RowKey = 'LIC1|WEB'; status = 'Pending'; contractId = '100'; billingCodeId = '900'; billable = $true; chargeName = 'Azure - WEB'; cost = 10.0; price = 12.0; datePurchased = '2030-02-28T00:00:00' }
-        $script:Found = @([pscustomobject]@{ id = 4242; name = 'Azure - WEB'; datePurchased = '2030-02-28T00:00:00Z' })
+        # Invoke-RestMethod turns Autotask's ISO dates into local DateTime values.
+        $script:Found = @([pscustomobject]@{ id = 4242; name = 'Azure - WEB'; datePurchased = [datetime]::new(2030, 2, 28, 0, 0, 0, [System.DateTimeKind]::Utc).ToLocalTime() })
         $R = Invoke-Send @{ billMonth = '2030-02' }
         $R.Body.sendState | Should -Be 'Sent'
         Should -Invoke New-AutotaskAPIResource -Times 0 -Exactly
