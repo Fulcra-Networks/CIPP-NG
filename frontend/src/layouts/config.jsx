@@ -1273,6 +1273,12 @@ export const nativeMenuItems = [
         ],
       },
       {
+        title: 'Azure Billing',
+        path: '/tools/azure-billing',
+        permissions: ['CIPP.Extension.*'],
+        scope: 'global',
+      },
+      {
         title: 'Report Builder',
         path: '/tools/report-builder/generated',
         permissions: ['CIPP.ReportBuilder.*'],
