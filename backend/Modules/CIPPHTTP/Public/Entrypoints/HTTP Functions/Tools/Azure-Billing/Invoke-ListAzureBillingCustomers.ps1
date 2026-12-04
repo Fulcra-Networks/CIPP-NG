@@ -72,8 +72,8 @@ function Invoke-ListAzureBillingCustomers {
 
         $Rows = foreach ($CustomerRef in $Customers.Keys) {
             $Link = $LinkIndex[$CustomerRef]
-            $CustomerCharges = if ($ChargesByCustomer[$CustomerRef]) { $ChargesByCustomer[$CustomerRef].ToArray() } else { @() }
-            $CustomerOverrides = if ($OverridesByCustomer[$CustomerRef]) { $OverridesByCustomer[$CustomerRef].ToArray() } else { @() }
+            $CustomerCharges = @(if ($ChargesByCustomer[$CustomerRef]) { $ChargesByCustomer[$CustomerRef].ToArray() })
+            $CustomerOverrides = @(if ($OverridesByCustomer[$CustomerRef]) { $OverridesByCustomer[$CustomerRef].ToArray() })
             [decimal]$Sell = 0
             [decimal]$Price = 0
             foreach ($Charge in $CustomerCharges) {
@@ -96,11 +96,11 @@ function Invoke-ListAzureBillingCustomers {
                 billingCodeId      = $Link.billingCodeId
                 chargeNameTemplate = $Link.chargeNameTemplate
                 overrideCount      = $CustomerOverrides.Count
-                overrides          = $CustomerOverrides
+                overrides          = @($CustomerOverrides)
                 month              = $Month
                 monthSell          = $Sell
                 monthPrice         = $Price
-                groups             = $CustomerCharges
+                groups             = @($CustomerCharges)
                 updatedBy          = $Link.updatedBy
                 updatedAt          = $Link.updatedAt
             }

@@ -232,6 +232,23 @@ function Invoke-ExecAzureBillingMigrateMappings {
         }
 
         if ($Save -and ($NewLinks.Count -gt 0 -or $NewOverrides.Count -gt 0)) {
+            # The old mappings hold only Autotask ids. Store the names too, for display; the ids stay
+            # authoritative, so a failed lookup only leaves the names empty.
+            try {
+                $CompanyNames = @{}
+                foreach ($Company in @(Get-AutotaskCompanies)) { if ($Company.id -gt 0) { $CompanyNames["$($Company.id)"] = "$($Company.companyName)" } }
+                $ContractNames = @{}
+                $Entities = @($NewLinks) + @($NewOverrides.Values)
+                foreach ($CompanyId in @($Entities | Where-Object { $_.companyId } | ForEach-Object { "$($_.companyId)" } | Sort-Object -Unique)) {
+                    foreach ($Contract in @(Get-AutotaskCompanyContracts -CompanyId $CompanyId)) { if ($Contract.id) { $ContractNames["$($Contract.id)"] = "$($Contract.contractName ?? $Contract.name)" } }
+                }
+                foreach ($Entity in $Entities) {
+                    if ($Entity.companyId -and $CompanyNames["$($Entity.companyId)"]) { $Entity.companyName = $CompanyNames["$($Entity.companyId)"] }
+                    if ($Entity.contractId -and $ContractNames["$($Entity.contractId)"]) { $Entity.contractName = $ContractNames["$($Entity.contractId)"] }
+                }
+            } catch {
+                Write-LogMessage -headers $Headers -API $APIName -tenant 'none' -message "Azure Billing migration could not look up Autotask names; saving ids only: $($_.Exception.Message)" -sev Warning
+            }
             if ($NewLinks.Count -gt 0) { Add-CIPPAzDataTableEntity @CustomerTable -Entity @($NewLinks) -Force }
             if ($NewOverrides.Count -gt 0) { Add-CIPPAzDataTableEntity @OverrideTable -Entity @($NewOverrides.Values) -Force }
             Write-LogMessage -headers $Headers -API $APIName -tenant 'none' -message "Migrated Azure Billing mappings: $($NewLinks.Count) customer links, $($NewOverrides.Count) overrides." -sev Info

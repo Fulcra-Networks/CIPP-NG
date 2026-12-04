@@ -439,6 +439,8 @@ Describe 'Invoke-ExecAzureBillingMigrateMappings' {
             }
         }
         function Invoke-Migrate { param($Body) Invoke-ExecAzureBillingMigrateMappings -Request ([pscustomobject]@{ Params = @{ CIPPEndpoint = 'ExecAzureBillingMigrateMappings' }; Headers = @{}; Body = [pscustomobject]$Body }) }
+        function Get-AutotaskCompanies { @([pscustomobject]@{ id = 10; companyName = 'Ten Co' }, [pscustomobject]@{ id = 20; companyName = 'Twenty Co' }) }
+        function Get-AutotaskCompanyContracts { param($CompanyId) [pscustomobject]@{ id = [long]$CompanyId * 10; contractName = "Contract of $CompanyId" } }
     }
 
     BeforeEach {
@@ -486,6 +488,45 @@ Describe 'Invoke-ExecAzureBillingMigrateMappings' {
         $R.Body.Saved | Should -BeTrue
         ($script:Added | Where-Object Table -EQ 'AzBillingCustomers').Entity.Count | Should -Be 3
         ($script:Added | Where-Object Table -EQ 'AzBillingOverrides').Entity.Count | Should -Be 3
+        $Link = ($script:Added | Where-Object Table -EQ 'AzBillingCustomers').Entity | Where-Object { $_.RowKey -eq 'CUST1' }
+        $Link.companyName | Should -Be 'Ten Co'
+        $Link.contractName | Should -Be 'Contract of 10'
+        $Split = ($script:Added | Where-Object Table -EQ 'AzBillingOverrides').Entity | Where-Object { $_.PartitionKey -eq 'LIC2' -and $_.RowKey -eq 'A' }
+        $Split.companyName | Should -Be 'Twenty Co'
+    }
+
+    It 'still saves the ids when the Autotask names cannot be read' {
+        Mock Get-AutotaskCompanies { throw 'Autotask is down' }
+        $R = Invoke-Migrate @{ dryRun = $false }
+        $R.Body.Saved | Should -BeTrue
+        $Link = ($script:Added | Where-Object Table -EQ 'AzBillingCustomers').Entity | Where-Object { $_.RowKey -eq 'CUST1' }
+        $Link.contractId | Should -Be 100
+        $Link.ContainsKey('companyName') | Should -BeFalse
+    }
+}
+
+Describe 'Invoke-ListAzureBillingCustomers' {
+    BeforeAll {
+        Mock Write-LogMessage {}
+        Mock Get-CIPPAzDataTableEntity {
+            switch ($Context) {
+                'Extensionsconfig' { [pscustomobject]@{ config = '{"AzureBilling":{"Enabled":true,"BillingCodeId":900}}' } }
+                'AzBillingCustomers' { [pscustomobject]@{ PartitionKey = 'customer'; RowKey = 'CUST1'; customer = 'One'; companyId = 10; contractId = 100; markupPct = 0; billable = $true; enabled = $true } }
+                'AzBillingOverrides' { [pscustomobject]@{ PartitionKey = 'LIC1'; RowKey = 'WEB'; group = 'web'; customerRef = 'CUST1'; markupPct = 5 } }
+                'AzBillingRuns' { [pscustomobject]@{ PartitionKey = '2030-01'; RowKey = 'run' } }
+                'AzBillingExports' { [pscustomobject]@{ PartitionKey = '2030-01'; RowKey = 'LIC1'; customerRef = 'CUST1'; customer = 'One' } }
+                'AzBillingRawCharges' { [pscustomobject]@{ PartitionKey = '2030-01'; licenseRef = 'LIC1'; customerRef = 'CUST1'; customer = 'One'; group = 'web'; totalCustomer = 10; totalReseller = 9 } }
+            }
+        }
+    }
+
+    It 'returns one resource group and one override as lists, not single objects' {
+        $R = Invoke-ListAzureBillingCustomers -Request ([pscustomobject]@{ Params = @{ CIPPEndpoint = 'ListAzureBillingCustomers' }; Headers = @{}; Query = @{} })
+        $R.StatusCode | Should -Be 200
+        $Json = ConvertTo-Json -InputObject $R.Body -Depth 10 -Compress
+        $Json | Should -Match '"groups":\[\{'
+        $Json | Should -Match '"overrides":\[\{'
+        $R.Body[0].overrideCount | Should -Be 1
     }
 }
 
