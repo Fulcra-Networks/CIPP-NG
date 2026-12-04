@@ -14,6 +14,7 @@ import { CippIcons } from '../../../utils/icon-registry'
 import {
   formatMoney,
   formatMonth,
+  groupState,
   moneyCellRenderers,
 } from '../../../components/CippAzureBilling/azureBillingFormat'
 
@@ -28,14 +29,6 @@ const exportState = {
   Requested: 'Arrow is preparing the file',
   Parsed: 'Done',
   Failed: 'Failed',
-}
-
-const groupState = {
-  Mapped: 'To send',
-  Unmapped: 'Not mapped',
-  Excluded: 'Excluded',
-  Disabled: 'Customer turned off',
-  Informational: 'Marketplace (not billed here)',
 }
 
 const yesNo = (value) => (value ? 'Yes' : 'No')

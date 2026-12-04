@@ -48,6 +48,15 @@ export const monthState = (run) => {
   return 'Not fetched'
 }
 
+// How a resource group resolves (Get-AzureBillingMappedCharges status), in plain words.
+export const groupState = {
+  Mapped: 'To send',
+  Unmapped: 'Not mapped',
+  Excluded: 'Excluded',
+  Disabled: 'Customer turned off',
+  Informational: 'Marketplace (not billed here)',
+}
+
 // Builds stable cellRenderers that show the given columns as money.
 export const moneyCellRenderers = (columns) =>
   Object.fromEntries(

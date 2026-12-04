@@ -2,8 +2,10 @@ import { useState } from 'react'
 import { useRouter } from 'next/router'
 import { Button, MenuItem, Stack, TextField } from '@mui/material'
 import { Layout as DashboardLayout } from '../../../layouts/index'
+import { TabbedLayout } from '../../../layouts/TabbedLayout'
 import { CippTablePage } from '../../../components/CippComponents/CippTablePage'
 import { CippIcons } from '../../../utils/icon-registry'
+import tabOptions from './tabOptions.json'
 import {
   finishedMonths,
   formatMonth,
@@ -81,7 +83,9 @@ const Page = () => (
 )
 
 Page.getLayout = (page) => (
-  <DashboardLayout usesTenant={false}>{page}</DashboardLayout>
+  <DashboardLayout usesTenant={false}>
+    <TabbedLayout tabOptions={tabOptions}>{page}</TabbedLayout>
+  </DashboardLayout>
 )
 
 export default Page

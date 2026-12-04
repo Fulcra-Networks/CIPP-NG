@@ -1,0 +1,12 @@
+[
+  {
+    "label": "Months",
+    "path": "/tools/azure-billing",
+    "icon": "CalendarMonth"
+  },
+  {
+    "label": "Customers",
+    "path": "/tools/azure-billing/customers",
+    "icon": "Link"
+  }
+]
