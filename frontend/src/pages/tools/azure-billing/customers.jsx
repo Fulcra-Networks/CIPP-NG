@@ -24,13 +24,12 @@ const cellRenderers = {
 }
 
 // ExecSetAzureBillingCustomer replaces the whole link, so every save sends every field.
+// Names are not sent: the server reads them from Autotask.
 const customerBody = (row, changes) => ({
   customerRef: row.customerRef,
   customer: row.customer,
   companyId: row.companyId ?? null,
-  companyName: row.companyName ?? '',
   contractId: row.contractId ?? null,
-  contractName: row.contractName ?? '',
   markupPct: row.markupPct ?? 0,
   billable: row.billable !== false,
   sumGroup: row.sumGroup === true,
@@ -89,9 +88,7 @@ const actions = [
     customDataformatter: (row, action, form) =>
       customerBody(row, {
         companyId: form.company?.value ?? null,
-        companyName: form.company?.label ?? '',
         contractId: form.contract?.value ?? null,
-        contractName: form.contract?.label ?? '',
         markupPct:
           form.markupPct === '' || form.markupPct === null ? 0 : form.markupPct,
         billable: form.billable !== false,

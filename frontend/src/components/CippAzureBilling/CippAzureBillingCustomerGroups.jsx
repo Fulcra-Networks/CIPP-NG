@@ -27,11 +27,9 @@ const overrideBody = (row, action, form) => {
   }
   if (form.company?.value) {
     body.companyId = form.company.value
-    body.companyName = form.company.label
   }
   if (form.contract?.value) {
     body.contractId = form.contract.value
-    body.contractName = form.contract.label
   }
   if (
     form.markupPct !== undefined &&

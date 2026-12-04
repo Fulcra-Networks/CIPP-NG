@@ -534,6 +534,7 @@ Describe 'Azure Billing override endpoints' {
     BeforeAll {
         Mock Write-LogMessage {}
         function Get-AutotaskCompanyContracts { param($CompanyId) [pscustomobject]@{ id = 500; contractName = 'Hosting' } }
+        function Get-AutotaskCompanies { param($queryObj) if ($queryObj.filter[0].value -eq 1) { [pscustomobject]@{ id = 1; companyName = 'Company One' } } }
         function Invoke-Endpoint { param($Name, $Body) & $Name -Request ([pscustomobject]@{ Params = @{ CIPPEndpoint = $Name }; Headers = @{}; Body = [pscustomobject]$Body }) }
     }
 
@@ -579,8 +580,20 @@ Describe 'Azure Billing override endpoints' {
         $R = Invoke-Endpoint 'Invoke-ExecSetAzureBillingCustomer' @{ customerRef = 'CUST1'; companyId = 1; contractId = 500; markupPct = 0 }
         $R.StatusCode | Should -Be 200
         $script:Added[0].contractId | Should -Be 500
+        $script:Added[0].companyName | Should -Be 'Company One'
+        $script:Added[0].contractName | Should -Be 'Hosting'
         $script:Added[0].enabled | Should -BeTrue
         $script:Added[0].sumGroup | Should -BeFalse
+    }
+
+    It 'stores the Autotask names, not names sent in the request, and refuses an unknown company' {
+        $R = Invoke-Endpoint 'Invoke-ExecSetAzureBillingOverride' @{ licenseRef = 'LIC1'; group = 'Web'; customerRef = 'CUST1'; companyId = 1; companyName = '1'; contractId = 500; contractName = '500' }
+        $R.StatusCode | Should -Be 200
+        $script:Added[0].companyName | Should -Be 'Company One'
+        $script:Added[0].contractName | Should -Be 'Hosting'
+        $R = Invoke-Endpoint 'Invoke-ExecSetAzureBillingCustomer' @{ customerRef = 'CUST1'; companyId = 2; contractId = 500 }
+        $R.StatusCode | Should -Be 400
+        $R.Body.Results | Should -BeLike '*Autotask company 2 was not found*'
     }
 
     It 'returns 404 when removing an override that does not exist' {

@@ -33,13 +33,8 @@ function Invoke-ExecSetAzureBillingCustomer {
     }
 
     try {
-        if ($ContractId) {
-            $Contracts = @(Get-AutotaskCompanyContracts -CompanyId $CompanyId)
-            if ($Contracts.Count -eq 1 -and $null -eq $Contracts[0].id -and "$($Contracts[0].name)" -like 'Could not get*') { throw "$($Contracts[0].name)" }
-            if (-not $Contracts.Where({ "$($_.id)" -eq "$ContractId" }, 'First')) {
-                throw [System.ArgumentException]::new("Contract $ContractId is not an active recurring contract of Autotask company $CompanyId.")
-            }
-        }
+        # Names come from Autotask, never the request, so a stored name always matches its id.
+        $Names = if ($CompanyId) { Get-AzureBillingAutotaskNames -CompanyId $CompanyId -ContractId $ContractId }
         $User = if ($Headers.'x-ms-client-principal') {
             try { ([System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($Headers.'x-ms-client-principal')) | ConvertFrom-Json).userDetails } catch { $null }
         }
@@ -59,8 +54,8 @@ function Invoke-ExecSetAzureBillingCustomer {
             updatedBy    = "$($User ?? $Headers.'x-ms-client-principal-name' ?? 'CIPP')"
             updatedAt    = [datetime]::UtcNow.ToString('o')
         }
-        if ($CompanyId) { $Entity.companyId = $CompanyId; $Entity.companyName = "$($Request.Body.companyName)" }
-        if ($ContractId) { $Entity.contractId = $ContractId; $Entity.contractName = "$($Request.Body.contractName)" }
+        if ($CompanyId) { $Entity.companyId = $CompanyId; $Entity.companyName = $Names.companyName }
+        if ($ContractId) { $Entity.contractId = $ContractId; $Entity.contractName = $Names.contractName }
         if ($BillingCodeId) { $Entity.billingCodeId = $BillingCodeId }
         # Optional charge name, replacing the global setting for this customer. Tokens: {rg}, {license}, {subscription}, {customer}.
         if ("$($Request.Body.chargeNameTemplate)".Trim()) { $Entity.chargeNameTemplate = "$($Request.Body.chargeNameTemplate)".Trim() }

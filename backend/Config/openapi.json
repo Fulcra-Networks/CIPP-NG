@@ -42098,15 +42098,9 @@
                     "type": "integer",
                     "description": "Autotask company id."
                   },
-                  "companyName": {
-                    "type": "string"
-                  },
                   "contractId": {
                     "type": "integer",
                     "description": "Default Autotask contract id. Needs companyId."
-                  },
-                  "contractName": {
-                    "type": "string"
                   },
                   "customer": {
                     "type": "string",
@@ -42186,15 +42180,9 @@
                     "type": "integer",
                     "description": "Autotask company id, replacing the customer's."
                   },
-                  "companyName": {
-                    "type": "string"
-                  },
                   "contractId": {
                     "type": "integer",
                     "description": "Autotask contract id, replacing the customer's default. Needs companyId."
-                  },
-                  "contractName": {
-                    "type": "string"
                   },
                   "customerRef": {
                     "type": "string",
@@ -52310,7 +52298,39 @@
                   "type": "array",
                   "items": {
                     "type": "object",
-                    "description": "Not described statically: this endpoint returns the upstream response as-is, so its fields are determined by the upstream API rather than by CIPP. Call the endpoint to see the actual shape, or add a response schema in backend/Config/openapi-overrides."
+                    "description": "Derived from the columns the CIPP UI renders. The response may carry more; these are the ones known to exist.",
+                    "properties": {
+                      "billable": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "companyName": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "contractName": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "customer": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "linkStatus": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "markupPct": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "monthPrice": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "monthSell": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "overrideCount": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "sumGroup": {
+                        "x-cipp-field-source": "frontend"
+                      }
+                    }
                   }
                 }
               }
@@ -52349,8 +52369,11 @@
                   "type": "array",
                   "items": {
                     "type": "object",
-                    "description": "Derived from the fields written into the storage table it reads. Fields taken from the storage writers may be omitted by this endpoint, and the response may carry computed fields not listed here.",
+                    "description": "Derived from the fields written into the storage table it reads, and the columns the CIPP UI renders. Fields taken from the storage writers may be omitted by this endpoint, and the response may carry computed fields not listed here.",
                     "properties": {
+                      "arrowSell": {
+                        "x-cipp-field-source": "frontend"
+                      },
                       "buyTotal": {
                         "type": "number",
                         "x-cipp-field-source": "storage"
@@ -52373,6 +52396,9 @@
                       },
                       "lineCount": {
                         "x-cipp-field-source": "storage"
+                      },
+                      "name": {
+                        "x-cipp-field-source": "frontend"
                       },
                       "PartitionKey": {
                         "x-cipp-field-source": "storage"
@@ -52412,9 +52438,15 @@
                       "sentBy": {
                         "x-cipp-field-source": "storage"
                       },
+                      "sentToAutotask": {
+                        "x-cipp-field-source": "frontend"
+                      },
                       "sentTotal": {
                         "type": "number",
                         "x-cipp-field-source": "storage"
+                      },
+                      "state": {
+                        "x-cipp-field-source": "frontend"
                       },
                       "testContractId": {
                         "x-cipp-field-source": "storage"
@@ -52428,6 +52460,9 @@
                       },
                       "usageMax": {
                         "x-cipp-field-source": "storage"
+                      },
+                      "usageThrough": {
+                        "x-cipp-field-source": "frontend"
                       }
                     }
                   }

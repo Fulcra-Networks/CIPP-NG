@@ -41,8 +41,8 @@ function Invoke-ExecSetAzureBillingOverride {
         customerRef  = $CustomerRef
         group        = $Group
     }
-    if ($CompanyId) { $Entity.companyId = $CompanyId; $Entity.companyName = "$($Request.Body.companyName)" }
-    if ($ContractId) { $Entity.contractId = $ContractId; $Entity.contractName = "$($Request.Body.contractName)" }
+    if ($CompanyId) { $Entity.companyId = $CompanyId }
+    if ($ContractId) { $Entity.contractId = $ContractId }
     if ($null -ne $MarkupPct) { $Entity.markupPct = $MarkupPct }
     # Billable to the company, replacing the customer's. Leave out to inherit.
     if ($null -ne $Request.Body.billable) { $Entity.billable = $Request.Body.billable -eq $true }
@@ -65,13 +65,10 @@ function Invoke-ExecSetAzureBillingOverride {
         if ("$($Owner.customerRef)" -ne $CustomerRef) {
             throw [System.ArgumentException]::new("License $LicenseRef belongs to Arrow customer $($Owner.customerRef) ($($Owner.customer)), not $CustomerRef.")
         }
-        if ($ContractId) {
-            $Contracts = @(Get-AutotaskCompanyContracts -CompanyId $CompanyId)
-            if ($Contracts.Count -eq 1 -and $null -eq $Contracts[0].id -and "$($Contracts[0].name)" -like 'Could not get*') { throw "$($Contracts[0].name)" }
-            if (-not $Contracts.Where({ "$($_.id)" -eq "$ContractId" }, 'First')) {
-                throw [System.ArgumentException]::new("Contract $ContractId is not an active recurring contract of Autotask company $CompanyId.")
-            }
-        }
+        # Names come from Autotask, never the request, so a stored name always matches its id.
+        $Names = if ($CompanyId) { Get-AzureBillingAutotaskNames -CompanyId $CompanyId -ContractId $ContractId }
+        if ($CompanyId) { $Entity.companyName = $Names.companyName }
+        if ($ContractId) { $Entity.contractName = $Names.contractName }
         $User = if ($Headers.'x-ms-client-principal') {
             try { ([System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($Headers.'x-ms-client-principal')) | ConvertFrom-Json).userDetails } catch { $null }
         }

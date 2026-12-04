@@ -46,7 +46,10 @@ describe('Azure Billing customers page', () => {
     const stop = action(pageProps.actions, 'Stop billing this customer')
     expect(stop.customDataformatter(linked)).toEqual({
       ...Object.fromEntries(
-        Object.entries(linked).filter(([key]) => !['linkStatus'].includes(key))
+        Object.entries(linked).filter(
+          ([key]) =>
+            !['linkStatus', 'companyName', 'contractName'].includes(key)
+        )
       ),
       enabled: false,
     })
@@ -65,7 +68,6 @@ describe('Azure Billing customers page', () => {
     expect(body).toMatchObject({
       companyId: 10,
       contractId: 20,
-      contractName: 'Hosting',
       markupPct: 15,
       billable: false,
       sumGroup: true,
@@ -164,9 +166,7 @@ describe('Azure Billing customer resource groups', () => {
       group: 'Dev',
       customerRef: 'C1',
       companyId: 5,
-      companyName: 'Five',
       contractId: 6,
-      contractName: 'Six',
       billable: false,
     })
   })
