@@ -6,6 +6,7 @@ import {
   markupPrice,
   formatMonth,
   monthState,
+  toSentRow,
 } from '../../src/components/CippAzureBilling/azureBillingFormat'
 
 describe('azureBillingFormat', () => {
@@ -50,5 +51,37 @@ describe('markupPrice', () => {
     expect(formatMarkup(10, 'recover')).toBe('10% (tax recovered)')
     expect(formatMarkup(10)).toBe('10% (added on top)')
     expect(formatMarkup(0, 'recover')).toBe('0%')
+  })
+})
+
+describe('toSentRow', () => {
+  it('names the month, contract and sender, with ids when names are missing', () => {
+    expect(
+      toSentRow({
+        month: '2026-11',
+        source: 'NG',
+        companyId: 10,
+        contractId: 20,
+        contractName: 'Hosting',
+        markupMethod: 'recover',
+        autotaskChargeId: '5114',
+      })
+    ).toMatchObject({
+      monthName: 'November 2026',
+      company: 'Company 10',
+      contract: 'Hosting',
+      sentBy: 'CIPP-NG',
+      markupFormula: 'Recover a tax on the price: sell ÷ (1 − markup %)',
+      autotaskChargeId: '5114',
+    })
+    expect(
+      toSentRow({ month: '2025-08', source: 'Legacy', contractId: 20 })
+    ).toMatchObject({
+      sentBy: 'Old billing tool',
+      company: '',
+      contract: 'Contract 20',
+      markupFormula: '',
+      autotaskChargeId: '',
+    })
   })
 })

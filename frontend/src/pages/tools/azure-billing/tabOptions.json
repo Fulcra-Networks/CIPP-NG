@@ -8,5 +8,10 @@
     "label": "Customers",
     "path": "/tools/azure-billing/customers",
     "icon": "Link"
+  },
+  {
+    "label": "Sent",
+    "path": "/tools/azure-billing/sent",
+    "icon": "ReceiptLong"
   }
 ]

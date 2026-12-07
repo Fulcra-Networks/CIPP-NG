@@ -36,6 +36,11 @@ function Get-AzureBillingSentCharges {
             price            = [decimal]::Round([decimal]($Row.price -as [double]), 2, [MidpointRounding]::AwayFromZero)
             status           = $Row.status
             autotaskChargeId = $Row.autotaskChargeId
+            companyId        = $Row.companyId
+            billable         = $Row.billable
+            markupMethod     = $Row.markupMethod
+            sentAt           = $Row.sentAt
+            error            = $Row.error
         }
     }
 
@@ -64,6 +69,12 @@ function Get-AzureBillingSentCharges {
             price            = [decimal]::Round([decimal]($Row.price -as [double]), 2, [MidpointRounding]::AwayFromZero)
             status           = 'Sent'
             autotaskChargeId = $null
+            companyId        = $null
+            billable         = $null
+            markupMethod     = $null
+            # The old tool recorded a charge just before creating it in Autotask, so this is when it was attempted.
+            sentAt           = $Row.Timestamp
+            error            = $null
         }
     }
 }

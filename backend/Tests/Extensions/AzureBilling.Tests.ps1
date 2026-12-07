@@ -656,6 +656,44 @@ Describe 'Get-AzureBillingSentCharges' {
     }
 }
 
+Describe 'Invoke-ListAzureBillingSentCharges' {
+    BeforeAll {
+        Mock Write-LogMessage {}
+        Mock Get-CIPPAzDataTableEntity {
+            switch ($Context) {
+                'AzBillingCustomers' { [pscustomobject]@{ RowKey = 'CUST1'; companyId = 10; companyName = 'One Inc'; contractId = 100; contractName = 'Hosting' } }
+                'AzBillingOverrides' { [pscustomobject]@{ PartitionKey = 'LIC1'; RowKey = 'WEB'; companyId = 10; contractId = 101; contractName = 'Projects' } }
+                'AzBillingRunCharges' {
+                    [pscustomobject]@{ PartitionKey = '2030-02'; RowKey = 'LIC1|WEB'; customerRef = 'CUST1'; customer = 'One'; group = 'WEB'; companyId = '10'; contractId = '101'; cost = 1; price = 2; status = 'Sent'; autotaskChargeId = '5114'; markupMethod = 'add' }
+                    [pscustomobject]@{ PartitionKey = '2030-02'; RowKey = 'CUST1|100|SUM'; customerRef = 'CUST1'; customer = 'One'; group = ''; companyId = '10'; contractId = '100'; cost = 1; price = 2; status = 'Failed'; error = 'Contract inactive' }
+                }
+                'AzureBillingChargesSent' { [pscustomobject]@{ PartitionKey = '2030-01-28'; RowKey = 'CUST1 - WEB'; Customer = 'One'; ContractId = 100; cost = 1; price = 1 } }
+            }
+        }
+        function Invoke-Sent { param($Query) Invoke-ListAzureBillingSentCharges -Request ([pscustomobject]@{ Params = @{ CIPPEndpoint = 'ListAzureBillingSentCharges' }; Headers = @{}; Query = $Query }) }
+    }
+
+    It 'lists every month newest first, with names from the links and the old record company from its contract' {
+        $R = Invoke-Sent @{}
+        $R.StatusCode | Should -Be 200
+        $R.Body.month | Should -Be @('2030-02', '2030-02', '2030-01')
+        $R.Body[0].group | Should -Be 'All resource groups'
+        $R.Body[0].status | Should -Be 'Failed'
+        $R.Body[0].error | Should -Be 'Contract inactive'
+        $R.Body[1].contractName | Should -Be 'Projects'
+        $R.Body[1].autotaskChargeId | Should -Be '5114'
+        $R.Body[2].source | Should -Be 'Legacy'
+        $R.Body[2].companyName | Should -Be 'One Inc'
+        $R.Body[2].contractName | Should -Be 'Hosting'
+    }
+
+    It 'reads one month, and refuses a bad month' {
+        (Invoke-Sent @{ month = '2030-01' }).StatusCode | Should -Be 200
+        Should -Invoke Get-CIPPAzDataTableEntity -ParameterFilter { $Context -eq 'AzBillingRunCharges' -and $Filter -eq "PartitionKey eq '2030-01'" } -Times 1 -Exactly
+        (Invoke-Sent @{ month = 'Jan' }).StatusCode | Should -Be 400
+    }
+}
+
 Describe 'Invoke-ExecGetAzureBillingCharges' {
     BeforeAll {
         Mock Write-LogMessage {}

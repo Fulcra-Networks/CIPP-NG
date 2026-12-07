@@ -97,3 +97,27 @@ export const formatMarkup = (markupPct, method) =>
       ? ` (${markupMethods.find((item) => item.value === method)?.short ?? 'added on top'})`
       : ''
   }`
+
+// Who sent a charge to Autotask (ListAzureBillingSentCharges source).
+export const sentSource = {
+  NG: 'CIPP-NG',
+  Legacy: 'Old billing tool',
+}
+
+// One row per charge sent to Autotask (ListAzureBillingSentCharges), in display form.
+export const toSentRow = (charge) => ({
+  ...charge,
+  monthName: formatMonth(charge.month),
+  company:
+    charge.companyName ||
+    (charge.companyId ? `Company ${charge.companyId}` : ''),
+  contract:
+    charge.contractName ||
+    (charge.contractId ? `Contract ${charge.contractId}` : ''),
+  sentBy: sentSource[charge.source] ?? charge.source,
+  markupFormula:
+    markupMethods.find((item) => item.value === charge.markupMethod)?.label ??
+    '',
+  // The old tool kept no Autotask id.
+  autotaskChargeId: charge.autotaskChargeId ?? '',
+})
