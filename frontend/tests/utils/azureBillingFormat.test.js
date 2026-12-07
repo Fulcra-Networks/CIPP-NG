@@ -6,6 +6,7 @@ import {
   markupPrice,
   formatMonth,
   monthState,
+  sentTotals,
   toSentRow,
 } from '../../src/components/CippAzureBilling/azureBillingFormat'
 
@@ -83,5 +84,25 @@ describe('toSentRow', () => {
       markupFormula: '',
       autotaskChargeId: '',
     })
+  })
+})
+
+describe('sentTotals', () => {
+  it('adds sent charges to the cent and counts failed ones apart', () => {
+    expect(
+      sentTotals([
+        { status: 'Sent', cost: 0.1, price: 0.2 },
+        { status: 'Sent', cost: 0.2, price: 0.1 },
+        { status: 'Failed', cost: 5, price: 6.5 },
+        { status: 'Pending', cost: 1, price: 1 },
+      ])
+    ).toEqual({
+      count: 2,
+      cost: 0.3,
+      price: 0.3,
+      failedCount: 1,
+      failedPrice: 6.5,
+    })
+    expect(sentTotals()).toMatchObject({ count: 0, price: 0 })
   })
 })

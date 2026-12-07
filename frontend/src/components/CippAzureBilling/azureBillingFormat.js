@@ -121,3 +121,25 @@ export const toSentRow = (charge) => ({
   // The old tool kept no Autotask id.
   autotaskChargeId: charge.autotaskChargeId ?? '',
 })
+
+// Totals of sent charges: those Autotask has (status Sent), and those that failed.
+// Summed in cents so many rows don't drift.
+export const sentTotals = (rows = []) => {
+  const totals = { count: 0, cost: 0, price: 0, failedCount: 0, failedPrice: 0 }
+  for (const row of rows) {
+    const cost = Math.round(Number(row.cost || 0) * 100)
+    const price = Math.round(Number(row.price || 0) * 100)
+    if (row.status === 'Sent') {
+      totals.count += 1
+      totals.cost += cost
+      totals.price += price
+    } else if (row.status === 'Failed') {
+      totals.failedCount += 1
+      totals.failedPrice += price
+    }
+  }
+  totals.cost /= 100
+  totals.price /= 100
+  totals.failedPrice /= 100
+  return totals
+}
