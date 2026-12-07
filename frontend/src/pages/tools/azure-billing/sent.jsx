@@ -17,6 +17,18 @@ import {
 import tabOptions from './tabOptions.json'
 
 const ALL = 'all'
+// The theme fixes filled inputs at 40px with no top padding, which puts a select's value
+// under its floating label. These pickers make room for the label above the value.
+const pickerSx = {
+  minWidth: 200,
+  '& .MuiFilledInput-input.MuiSelect-select': {
+    height: 'auto',
+    minHeight: 0,
+    pt: '24px',
+    pb: '8px',
+    lineHeight: 1.5,
+  },
+}
 const cellRenderers = moneyCellRenderers(['cost', 'price'])
 const filters = [
   {
@@ -72,7 +84,7 @@ const SentSummary = ({
         label="Month"
         value={month}
         onChange={(event) => setMonth(event.target.value)}
-        sx={{ minWidth: 200 }}
+        sx={pickerSx}
       >
         <MenuItem value={ALL}>All months</MenuItem>
         {months.map((option) => (
@@ -86,7 +98,7 @@ const SentSummary = ({
         label="Sent by"
         value={source}
         onChange={(event) => setSource(event.target.value)}
-        sx={{ minWidth: 200 }}
+        sx={pickerSx}
       >
         <MenuItem value={ALL}>Either</MenuItem>
         {Object.entries(sentSource).map(([value, label]) => (
