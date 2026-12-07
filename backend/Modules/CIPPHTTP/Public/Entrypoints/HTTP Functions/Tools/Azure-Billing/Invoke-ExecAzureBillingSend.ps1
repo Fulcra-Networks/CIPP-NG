@@ -5,7 +5,7 @@ function Invoke-ExecAzureBillingSend {
     .ROLE
         CIPP.Extension.ReadWrite
     .DESCRIPTION
-        Sends a fetched Azure Billing month to Autotask: one contract charge per charge shown in the review (ExecGetAzureBillingCharges). A month already sent, by CIPP or by the old billing tool, is refused. A month partly sent retries only the charges that did not go through. In test mode (a test contract is set in the integration settings) every charge goes to the test contract, named [TEST], and the month itself stays unsent.
+        Sends a fetched Azure Billing month to Autotask: one contract charge per charge shown in the review (ExecGetAzureBillingCharges). A month already sent, by CIPP or by the old billing tool, is refused, in test mode too. A month partly sent retries only the charges that did not go through. In test mode (a test contract is set in the integration settings) every charge goes to the test contract, named [TEST], and the month itself stays unsent.
     #>
     [CmdletBinding()]
     param($Request, $TriggerMetadata)
@@ -47,12 +47,16 @@ function Invoke-ExecAzureBillingSend {
         if ($Run.fetchState -ne 'Ready') {
             throw [System.ArgumentException]::new("The fetch for $Month is not finished (state: $($Run.fetchState)).")
         }
-        if (-not $TestMode) {
-            foreach ($Sent in @(Get-AzureBillingSentCharges -Month $Month)) {
-                if ($Sent.source -eq 'Legacy') {
-                    return ([HttpResponseContext]@{ StatusCode = [HttpStatusCode]::Conflict; Body = @{ Results = "$Month was already billed by the old billing tool. It cannot be sent again." } })
-                }
+        # A month already billed, by the old tool or by CIPP (even in part), is never sent again, not even as a test.
+        foreach ($Sent in @(Get-AzureBillingSentCharges -Month $Month)) {
+            if ($Sent.source -eq 'Legacy') {
+                return ([HttpResponseContext]@{ StatusCode = [HttpStatusCode]::Conflict; Body = @{ Results = "$Month was already billed by the old billing tool. It cannot be sent again, not even as a test." } })
             }
+        }
+        if ($TestMode -and $Run.sendState -in 'Sent', 'Sending', 'Partial') {
+            return ([HttpResponseContext]@{ StatusCode = [HttpStatusCode]::Conflict; Body = @{ Results = "$Month has been sent to Autotask ($($Run.sendState)). Test sends are only for months not sent yet." } })
+        }
+        if (-not $TestMode) {
             if ($Run.reachesMonthEnd -ne $true -or $Run.totalsStable -ne $true) {
                 throw [System.ArgumentException]::new("Arrow's usage for $Month may not be final yet (usage reaches $($Run.usageMax); totals confirmed by a second fetch: $($Run.totalsStable -eq $true)). Fetch it again later and send once the usage reaches the end of the month and the totals have not changed.")
             }

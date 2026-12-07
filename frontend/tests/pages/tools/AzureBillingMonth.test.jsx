@@ -174,18 +174,47 @@ describe('Azure Billing month page', () => {
     expect(screen.queryByRole('button', { name: 'Clear test send' })).toBeNull()
   })
 
-  it('does not offer a fetch or send for a month the old tool billed', () => {
+  it.each([
+    ['the old tool billed', { sentSource: 'Legacy', sendState: 'Sent' }, false],
+    [
+      'the old tool billed, in test mode',
+      { sentSource: 'Legacy', sendState: 'Sent' },
+      true,
+    ],
+    ['CIPP sent, in test mode', { sendState: 'Sent' }, true],
+  ])(
+    'offers no fetch, send or test send for a month %s',
+    (_, runOverrides, testModeOn) => {
+      respond = answer(
+        { data: { Run: run(), Exports: [], PollSeconds: 20 } },
+        review(runOverrides, { enabled: testModeOn, contractId: 42 })
+      )
+      renderWithProviders(<Page />)
+      expect(screen.queryByRole('button', { name: 'Fetch again' })).toBeNull()
+      expect(
+        screen.queryByRole('button', { name: 'Send to Autotask' })
+      ).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Test send' })).toBeNull()
+    }
+  )
+
+  it('says why a month the old tool billed cannot be sent', () => {
     respond = answer(
       { data: { Run: run(), Exports: [], PollSeconds: 20 } },
       review({ sentSource: 'Legacy', sendState: 'Sent' })
     )
     renderWithProviders(<Page />)
-    expect(screen.queryByRole('button', { name: 'Fetch again' })).toBeNull()
-    expect(
-      screen.getByRole('button', { name: 'Send to Autotask' }).disabled
-    ).toBe(true)
     expect(
       screen.getByText('This month was billed by the old billing tool.')
     ).toBeTruthy()
+  })
+
+  it('offers no test send for a partly sent month, only the real retry', () => {
+    respond = answer(
+      { data: { Run: run(), Exports: [], PollSeconds: 20 } },
+      review({ sendState: 'Partial' }, { enabled: true, contractId: 42 })
+    )
+    renderWithProviders(<Page />)
+    expect(screen.queryByRole('button', { name: 'Test send' })).toBeNull()
   })
 })

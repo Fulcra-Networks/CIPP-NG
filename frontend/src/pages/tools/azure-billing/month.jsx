@@ -136,15 +136,23 @@ const Page = () => {
     reviewRun?.sentSource === 'Legacy' ||
     ['Sent', 'Sending'].includes(reviewRun?.sendState)
   const canRefetch = Boolean(run) && fetchState !== 'Requested' && !alreadySent
+  // A month billed by the old tool or sent by CIPP (even in part) has no Send or Test send:
+  // nothing on this page may send it again.
+  const billed = alreadySent || reviewRun?.sendState === 'Partial'
+  const showSend =
+    Boolean(review) && !alreadySent && !(testMode?.enabled && billed)
   let sendBlocked = null
   if (review) {
-    if (testMode?.enabled) {
-      if (testMode.sendState === 'Sent')
-        sendBlocked = 'The test send is done. Clear it to test again.'
-    } else if (reviewRun?.sentSource === 'Legacy') {
+    if (reviewRun?.sentSource === 'Legacy') {
       sendBlocked = 'This month was billed by the old billing tool.'
     } else if (['Sent', 'Sending'].includes(reviewRun?.sendState)) {
       sendBlocked = `This month is ${reviewRun.sendState === 'Sent' ? 'already sent' : 'being sent'}.`
+    } else if (testMode?.enabled) {
+      if (reviewRun?.sendState === 'Partial')
+        sendBlocked =
+          'This month is partly sent. Turn test mode off to retry the charges that failed.'
+      else if (testMode.sendState === 'Sent')
+        sendBlocked = 'The test send is done. Clear it to test again.'
     } else if (!reviewRun?.reachesMonthEnd) {
       sendBlocked = `Arrow's usage only reaches ${`${reviewRun?.usageMax ?? ''}`.slice(0, 10) || 'an earlier day'}. Wait for the last day of the month, then fetch again.`
     } else if (!reviewRun?.totalsStable) {
@@ -212,7 +220,7 @@ const Page = () => {
                   Fetch again
                 </PermissionButton>
               )}
-              {review && (
+              {showSend && (
                 <PermissionButton
                   requiredPermissions={WRITE}
                   variant="contained"

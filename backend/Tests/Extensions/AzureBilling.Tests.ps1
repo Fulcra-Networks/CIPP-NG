@@ -919,7 +919,6 @@ Describe 'Invoke-ExecAzureBillingSend' {
     It 'redirects every charge to the test contract and leaves the real month unsent' {
         [System.Environment]::SetEnvironmentVariable('WEBSITE_INSTANCE_ID', $null)
         $script:ConfigJson = '{"AzureBilling":{"Enabled":true,"BillingCodeId":900,"TestContractId":777}}'
-        $script:Legacy = @([pscustomobject]@{ PartitionKey = '2030-02-28'; RowKey = 'CUST1 - WEB'; Customer = 'Customer One'; cost = 10; price = 12 })
         $script:Runs['2030-02'].totalsStable = $null
         $R = Invoke-Send @{ billMonth = '2030-02' }
         $R.StatusCode | Should -Be 200
@@ -932,6 +931,20 @@ Describe 'Invoke-ExecAzureBillingSend' {
         $script:Runs['TEST-2030-02'].testContractId | Should -Be '777'
         @($script:ChargeRows.Keys | Where-Object { $_ -notlike 'TEST-2030-02|*' }).Count | Should -Be 0
         ($script:ChargeRows['TEST-2030-02|LIC1|WEB']).mappedContractId | Should -Be '100'
+    }
+
+    It 'refuses a test send of a month already billed, by the old tool or by CIPP' {
+        [System.Environment]::SetEnvironmentVariable('WEBSITE_INSTANCE_ID', $null)
+        $script:ConfigJson = '{"AzureBilling":{"Enabled":true,"BillingCodeId":900,"TestContractId":777}}'
+        $script:Legacy = @([pscustomobject]@{ PartitionKey = '2030-02-28'; RowKey = 'CUST1 - WEB'; Customer = 'Customer One'; cost = 10; price = 12 })
+        (Invoke-Send @{ billMonth = '2030-02' }).StatusCode | Should -Be 409
+        $script:Legacy = @()
+        foreach ($State in 'Sent', 'Sending', 'Partial') {
+            $script:Runs['2030-02'].sendState = $State
+            (Invoke-Send @{ billMonth = '2030-02' }).StatusCode | Should -Be 409
+        }
+        Should -Invoke New-AutotaskAPIResource -Times 0 -Exactly
+        $script:Runs.ContainsKey('TEST-2030-02') | Should -BeFalse
     }
 
     It 'marks the month Partial when a charge fails, then retries only that charge' {
