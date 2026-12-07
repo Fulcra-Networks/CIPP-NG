@@ -88,12 +88,24 @@ function Invoke-ExecAzureBillingFetch {
             $Status = Update-AzureBillingExports -Configuration $Configuration -Month $Month
             $Message = "Requested Azure usage for $Month from Arrow ($($Licenses.Count) licenses)."
         }
+        # One summary line: the month page reads the progress itself (ExecAzureBillingFetchStatus), and a
+        # response carrying the run and every export would be listed field by field in the dialog.
+        $Exports = @($Status.Exports)
+        $Parsed = @($Exports | Where-Object { $_.status -eq 'Parsed' }).Count
+        $FailedFiles = @($Exports | Where-Object { $_.status -eq 'Failed' }).Count
+        $UsageMax = $Status.Run.usageMax
+        $UsageDay = if ($UsageMax -is [datetime]) { $UsageMax.ToUniversalTime().ToString('yyyy-MM-dd') } else { "$UsageMax" -replace 'T.*$', '' }
+        $Progress = switch ("$($Status.Run.fetchState)") {
+            'Ready' { "All $($Exports.Count) files are in: Arrow sell `$$([Math]::Round([double]$Status.Run.sellTotal, 2)), usage up to $UsageDay." }
+            'Failed' { "$FailedFiles of $($Exports.Count) files could not be read; the month page lists them." }
+            default { "$Parsed of $($Exports.Count) files ready so far; the month page shows the progress." }
+        }
         $StatusCode = [HttpStatusCode]::OK
         $Body = @{
-            Results     = $Message
-            Run         = $Status.Run
-            Exports     = @($Status.Exports)
-            PollSeconds = $Status.PollSeconds
+            Results = @(@{
+                    resultText = "$Message $Progress"
+                    state      = if ("$($Status.Run.fetchState)" -eq 'Failed') { 'error' } else { 'success' }
+                })
         }
     } catch {
         $ErrorMessage = Get-CippException -Exception $_

@@ -341,6 +341,16 @@ Describe 'Invoke-ExecAzureBillingFetch' {
         Should -Invoke Get-AzureBillingToken -Times 0
         Should -Invoke Update-AzureBillingExports -Times 1
     }
+
+    It 'answers with one summary line, not the run and its files' {
+        $script:Run = [pscustomobject]@{ PartitionKey = '2026-11'; RowKey = 'run'; fetchState = 'Ready'; sendState = 'None'; sellTotal = 1234.564321; usageMax = [datetime]::new(2026, 11, 30, 0, 0, 0, [System.DateTimeKind]::Utc) }
+        Mock Update-AzureBillingExports { [pscustomobject]@{ Run = $script:Run; Exports = @(1..9 | ForEach-Object { [pscustomobject]@{ status = 'Parsed'; error = '' } }); PollSeconds = 10 } }
+        $Response = Invoke-ExecAzureBillingFetch -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Body = [pscustomobject]@{ billMonth = '2026-11' } })
+        @($Response.Body.Keys) | Should -Be @('Results')
+        @($Response.Body.Results).Count | Should -Be 1
+        $Response.Body.Results[0].resultText | Should -Be 'Using the Azure usage already fetched for 2026-11. All 9 files are in: Arrow sell $1234.56, usage up to 2026-11-30.'
+        $Response.Body.Results[0].state | Should -Be 'success'
+    }
 }
 
 Describe 'Get-AzureBillingMappedCharges' {
