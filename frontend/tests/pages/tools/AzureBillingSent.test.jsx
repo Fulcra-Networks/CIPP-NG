@@ -17,10 +17,42 @@ vi.mock('../../../src/components/CippComponents/CippTablePage', () => ({
 }))
 
 const charges = [
-  { month: '2026-11', source: 'NG', status: 'Sent', cost: 10, price: 12.5 },
-  { month: '2026-11', source: 'NG', status: 'Failed', cost: 1, price: 2 },
-  { month: '2026-10', source: 'Legacy', status: 'Sent', cost: 5, price: 6 },
-  { month: '2026-10', source: 'Legacy', status: 'Sent', cost: 5, price: 6 },
+  {
+    month: '2026-11',
+    source: 'NG',
+    status: 'Sent',
+    customerRef: 'A',
+    group: 'WEB',
+    cost: 10,
+    price: 12.5,
+  },
+  {
+    month: '2026-11',
+    source: 'NG',
+    status: 'Failed',
+    customerRef: 'A',
+    group: 'APP',
+    cost: 1,
+    price: 2,
+  },
+  {
+    month: '2026-10',
+    source: 'Legacy',
+    status: 'Sent',
+    customerRef: 'A',
+    group: 'WEB',
+    cost: 5,
+    price: 6,
+  },
+  {
+    month: '2026-10',
+    source: 'Legacy',
+    status: 'Sent',
+    customerRef: 'B',
+    group: 'WEB',
+    cost: 5,
+    price: 6,
+  },
 ]
 
 describe('Azure Billing sent page', () => {
@@ -42,7 +74,13 @@ describe('Azure Billing sent page', () => {
     expect(pageProps.data).toHaveLength(4)
     act(() => summary().setSource('Legacy'))
     expect(pageProps.data).toHaveLength(2)
-    expect(summary().totals).toMatchObject({ count: 2, cost: 10, price: 12 })
+    expect(summary().totals).toMatchObject({
+      count: 2,
+      customers: 2,
+      groups: 2,
+      cost: 10,
+      price: 12,
+    })
     expect(pageProps.data[0].sentBy).toBe('Old billing tool')
   })
 })

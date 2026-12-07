@@ -122,15 +122,21 @@ export const toSentRow = (charge) => ({
   autotaskChargeId: charge.autotaskChargeId ?? '',
 })
 
-// Totals of sent charges: those Autotask has (status Sent), and those that failed.
+// Totals of sent charges: those Autotask has (status Sent), with their distinct customers and
+// resource groups, and those that failed.
 // Summed in cents so many rows don't drift.
 export const sentTotals = (rows = []) => {
   const totals = { count: 0, cost: 0, price: 0, failedCount: 0, failedPrice: 0 }
+  const customers = new Set()
+  const groups = new Set()
   for (const row of rows) {
     const cost = Math.round(Number(row.cost || 0) * 100)
     const price = Math.round(Number(row.price || 0) * 100)
     if (row.status === 'Sent') {
       totals.count += 1
+      customers.add(row.customerRef ?? row.customer)
+      // A summed charge counts as one resource group.
+      groups.add(`${row.customerRef ?? row.customer}|${row.group}`)
       totals.cost += cost
       totals.price += price
     } else if (row.status === 'Failed') {
@@ -138,6 +144,8 @@ export const sentTotals = (rows = []) => {
       totals.failedPrice += price
     }
   }
+  totals.customers = customers.size
+  totals.groups = groups.size
   totals.cost /= 100
   totals.price /= 100
   totals.failedPrice /= 100

@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react'
-import { Alert, MenuItem, Stack, TextField, Typography } from '@mui/material'
+import { Alert, MenuItem, Stack, TextField } from '@mui/material'
 import { Layout as DashboardLayout } from '../../../layouts/index'
 import { TabbedLayout } from '../../../layouts/TabbedLayout'
 import { CippTablePage } from '../../../components/CippComponents/CippTablePage'
 import { ApiGetCall } from '../../../api/ApiCall'
+import { CippInfoBar } from '../../../components/CippCards/CippInfoBar'
 import { CippIcons } from '../../../utils/icon-registry'
 import {
   formatMoney,
@@ -53,8 +54,8 @@ const offCanvas = {
   ],
 }
 
-// The month and sender pickers, and the totals of the rows they select. The table's own
-// search and column filters narrow the rows shown but not these totals.
+// The month and sender pickers, and a card with the totals of the rows they select. The
+// table's own search and column filters narrow the rows shown but not these totals.
 const SentSummary = ({
   months,
   month,
@@ -62,16 +63,16 @@ const SentSummary = ({
   source,
   setSource,
   totals,
+  isFetching,
 }) => (
-  <Stack spacing={1}>
+  <Stack spacing={2}>
     <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
       <TextField
         select
-        size="small"
         label="Month"
         value={month}
         onChange={(event) => setMonth(event.target.value)}
-        sx={{ minWidth: 180 }}
+        sx={{ minWidth: 200 }}
       >
         <MenuItem value={ALL}>All months</MenuItem>
         {months.map((option) => (
@@ -82,11 +83,10 @@ const SentSummary = ({
       </TextField>
       <TextField
         select
-        size="small"
         label="Sent by"
         value={source}
         onChange={(event) => setSource(event.target.value)}
-        sx={{ minWidth: 180 }}
+        sx={{ minWidth: 200 }}
       >
         <MenuItem value={ALL}>Either</MenuItem>
         {Object.entries(sentSource).map(([value, label]) => (
@@ -96,20 +96,49 @@ const SentSummary = ({
         ))}
       </TextField>
     </Stack>
-    <Typography variant="body2">
-      <strong>Total sent:</strong> {totals.count} charge
-      {totals.count === 1 ? '' : 's'} · Cost {formatMoney(totals.cost)} · Price{' '}
-      {formatMoney(totals.price)}
-      {totals.failedCount > 0 && (
-        <Typography component="span" variant="body2" color="error">
-          {' '}
-          · {totals.failedCount} failed ({formatMoney(totals.failedPrice)} not
-          in Autotask)
-        </Typography>
-      )}
-    </Typography>
+    <CippInfoBar isFetching={isFetching} data={summaryItems(totals)} />
   </Stack>
 )
+
+const summaryItems = (totals) => [
+  {
+    name: 'Charges sent',
+    data: totals.count,
+    icon: <CippIcons.ReceiptLong />,
+  },
+  {
+    name: 'Distinct customers',
+    data: totals.customers,
+    icon: <CippIcons.Business />,
+  },
+  {
+    name: 'Resource groups',
+    data: totals.groups,
+    icon: <CippIcons.Folder />,
+    toolTip:
+      'A charge that sums all of a customer’s resource groups counts as one.',
+  },
+  {
+    name: 'Cost',
+    data: formatMoney(totals.cost),
+    icon: <CippIcons.ShoppingCart />,
+  },
+  {
+    name: 'Price',
+    data: formatMoney(totals.price),
+    icon: <CippIcons.Sell />,
+  },
+  ...(totals.failedCount > 0
+    ? [
+        {
+          name: 'Failed, not in Autotask',
+          data: `${totals.failedCount} (${formatMoney(totals.failedPrice)})`,
+          icon: <CippIcons.Error />,
+          color: 'error',
+        },
+      ]
+    : []),
+]
 
 const Page = () => {
   const sent = ApiGetCall({
@@ -158,6 +187,7 @@ const Page = () => {
             source={source}
             setSource={setSource}
             totals={totals}
+            isFetching={sent.isFetching && !sent.data}
           />
         )
       }

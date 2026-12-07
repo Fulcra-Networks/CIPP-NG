@@ -91,13 +91,29 @@ describe('sentTotals', () => {
   it('adds sent charges to the cent and counts failed ones apart', () => {
     expect(
       sentTotals([
-        { status: 'Sent', cost: 0.1, price: 0.2 },
-        { status: 'Sent', cost: 0.2, price: 0.1 },
-        { status: 'Failed', cost: 5, price: 6.5 },
-        { status: 'Pending', cost: 1, price: 1 },
+        {
+          status: 'Sent',
+          customerRef: 'A',
+          group: 'WEB',
+          cost: 0.1,
+          price: 0.2,
+        },
+        {
+          status: 'Sent',
+          customerRef: 'A',
+          group: 'APP',
+          cost: 0.2,
+          price: 0.1,
+        },
+        { status: 'Sent', customerRef: 'B', group: 'WEB', cost: 0, price: 0 },
+        { status: 'Sent', customerRef: 'B', group: 'WEB', cost: 0, price: 0 },
+        { status: 'Failed', customerRef: 'C', group: 'X', cost: 5, price: 6.5 },
+        { status: 'Pending', customerRef: 'D', cost: 1, price: 1 },
       ])
     ).toEqual({
-      count: 2,
+      count: 4,
+      customers: 2,
+      groups: 3,
       cost: 0.3,
       price: 0.3,
       failedCount: 1,
