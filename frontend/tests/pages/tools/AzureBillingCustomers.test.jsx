@@ -51,6 +51,7 @@ describe('Azure Billing customers page', () => {
             !['linkStatus', 'companyName', 'contractName'].includes(key)
         )
       ),
+      markupMethod: 'add',
       enabled: false,
     })
     expect(stop.condition(linked)).toBe(true)
@@ -61,14 +62,17 @@ describe('Azure Billing customers page', () => {
     const link = action(pageProps.actions, 'Link to Autotask')
     const form = link.defaultvalues(linked)
     expect(form.company).toEqual({ value: 10, label: 'One Inc' })
+    expect(form.markupMethod).toBe('add')
     const body = link.customDataformatter(linked, link, {
       ...form,
       markupPct: 15,
+      markupMethod: 'recover',
     })
     expect(body).toMatchObject({
       companyId: 10,
       contractId: 20,
       markupPct: 15,
+      markupMethod: 'recover',
       billable: false,
       sumGroup: true,
       billingCodeId: 30,

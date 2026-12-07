@@ -5,7 +5,9 @@ function Get-AzureBillingMappedCharges {
     .DESCRIPTION
         Marketplace resource groups are informational and never sent. A disabled customer is not sent. Otherwise the
         customer's defaults apply, then a license-wide (*) override, then an exact license + resource group override.
-        A row without a contract is unmapped. Price = sell x (1 + markup %), rounded to the cent.
+        A row without a contract is unmapped. The customer's markupMethod sets the formula (D-047), rounded to the cent:
+        'add' (default): price = sell x (1 + markup %), so 10% is exactly 10% over Arrow sell.
+        'recover': price = sell / (1 - markup %), so a tax of markup % on the price leaves Fulcra exactly sell.
         Rows with sumGroup on share a chargeKey per customer and contract and are sent as one charge.
     .FUNCTIONALITY
         Internal
@@ -45,6 +47,8 @@ function Get-AzureBillingMappedCharges {
         $SumGroup = $Link.sumGroup -eq $true
         $MarkupPct = if ($null -ne $Link.markupPct) { [decimal]$Link.markupPct } else { [decimal]0 }
         $MarkupSource = 'inherited'
+        # The formula is customer-wide; an override's markup % uses the customer's formula.
+        $MarkupMethod = if ("$($Link.markupMethod)" -eq 'recover') { 'recover' } else { 'add' }
         $BillingCodeId = if ($Link.billingCodeId) { $Link.billingCodeId } else { $DefaultBillingCode }
         $Template = if ($Link.chargeNameTemplate) { "$($Link.chargeNameTemplate)" } else { $DefaultTemplate }
         if ($Link -and $ContractId) { $MappedBy = 'customer' }
@@ -71,9 +75,11 @@ function Get-AzureBillingMappedCharges {
             $Reason = if ($Link -or $Wide -or $Exact) { 'No Autotask contract is set.' } else { 'This customer is not linked to Autotask.' }
         } elseif (-not $BillingCodeId) {
             $Status = 'Unmapped'; $Reason = 'No billing code is set. Set one under Settings > Integrations > Arrow Azure Billing.'
+        } elseif ($MarkupMethod -eq 'recover' -and $MarkupPct -ge 100) {
+            $Status = 'Unmapped'; $Reason = 'A tax-recovery markup must be below 100%.'
         }
 
-        $Price = [decimal]::Round($Sell * (1 + $MarkupPct / 100), 2, [MidpointRounding]::AwayFromZero)
+        $Price = Get-AzureBillingPrice -Sell $Sell -MarkupPct $MarkupPct -MarkupMethod $MarkupMethod
         $NameGroup = if ($SumGroup) { 'All resource groups' } else { $GroupKey }
         $ChargeName = $Template.Replace('{rg}', $NameGroup).Replace('{license}', $License).Replace('{subscription}', "$($Row.subscription)").Replace('{customer}', "$($Row.customer)")
 
@@ -93,6 +99,7 @@ function Get-AzureBillingMappedCharges {
             sell          = $Sell
             markupPct     = $MarkupPct
             markupSource  = $MarkupSource
+            markupMethod  = $MarkupMethod
             price         = $Price
             companyId     = $CompanyId
             contractId    = $ContractId

@@ -125,6 +125,7 @@ function Invoke-ExecAzureBillingSend {
                     sell             = [double]$Send.sell
                     price            = [double]$Send.price
                     pricingBasis     = 'Sell'
+                    markupMethod     = "$($Send.markupMethod)"
                     datePurchased    = "$Month-28T00:00:00"
                     testMode         = $TestMode
                 }

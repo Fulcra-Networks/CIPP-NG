@@ -54,6 +54,7 @@ function Get-AzureBillingSendCharges {
                 contractId    = $Charge.contractId
                 billingCodeId = $Charge.billingCodeId
                 billable      = $Charge.billable
+                markupMethod  = $Charge.markupMethod
                 chargeName    = $Charge.chargeName
                 cost          = [decimal]0
                 sell          = [decimal]0

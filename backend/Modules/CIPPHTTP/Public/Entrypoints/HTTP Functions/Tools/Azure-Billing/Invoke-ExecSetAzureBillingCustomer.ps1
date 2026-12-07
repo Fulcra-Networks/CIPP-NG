@@ -5,7 +5,7 @@ function Invoke-ExecSetAzureBillingCustomer {
     .ROLE
         CIPP.Extension.ReadWrite
     .DESCRIPTION
-        Links an Arrow customer to an Autotask company for Azure Billing, with the defaults every resource group uses unless an override says otherwise: contract, markup %, billable, and whether resource groups are summed into one charge. Replaces the customer's existing link.
+        Links an Arrow customer to an Autotask company for Azure Billing, with the defaults every resource group uses unless an override says otherwise: contract, markup % and its formula, billable, and whether resource groups are summed into one charge. Replaces the customer's existing link.
     #>
     [CmdletBinding()]
     param($Request, $TriggerMetadata)
@@ -23,10 +23,18 @@ function Invoke-ExecSetAzureBillingCustomer {
     $ContractId = $Request.Body.contractId -as [long]
     # Markup in percent (10 = 10%), 0 to 100.
     $MarkupPct = if ("$($Request.Body.markupPct)") { $Request.Body.markupPct -as [double] } else { [double]0 }
+    # Markup formula: add (sell x (1 + markup %), the default) or recover (sell / (1 - markup %), so a tax of markup % on the price is recovered exactly).
+    $MarkupMethod = if ("$($Request.Body.markupMethod)".Trim()) { "$($Request.Body.markupMethod)".Trim().ToLowerInvariant() } else { 'add' }
     # Optional billing code id, replacing the global setting for this customer.
     $BillingCodeId = $Request.Body.billingCodeId -as [long]
     if ($null -eq $MarkupPct -or $MarkupPct -lt 0 -or $MarkupPct -gt 100) {
         return ([HttpResponseContext]@{ StatusCode = [HttpStatusCode]::BadRequest; Body = @{ Results = 'markupPct must be a number from 0 to 100.' } })
+    }
+    if ($MarkupMethod -notin 'add', 'recover') {
+        return ([HttpResponseContext]@{ StatusCode = [HttpStatusCode]::BadRequest; Body = @{ Results = "markupMethod must be 'add' or 'recover'." } })
+    }
+    if ($MarkupMethod -eq 'recover' -and $MarkupPct -ge 100) {
+        return ([HttpResponseContext]@{ StatusCode = [HttpStatusCode]::BadRequest; Body = @{ Results = 'A tax-recovery markup must be below 100%.' } })
     }
     if ($ContractId -and -not $CompanyId) {
         return ([HttpResponseContext]@{ StatusCode = [HttpStatusCode]::BadRequest; Body = @{ Results = 'Choose the Autotask company before the contract.' } })
@@ -44,6 +52,7 @@ function Invoke-ExecSetAzureBillingCustomer {
             # Arrow customer name, for display.
             customer     = "$($Request.Body.customer)"
             markupPct    = $MarkupPct
+            markupMethod = $MarkupMethod
             # Charges are billable to the company. Default true.
             billable     = $Request.Body.billable -ne $false
             # Sum this customer's resource groups into one charge per contract.
@@ -63,7 +72,7 @@ function Invoke-ExecSetAzureBillingCustomer {
         $CustomerTable = Get-CIPPTable -TableName 'AzBillingCustomers'
         Add-CIPPAzDataTableEntity @CustomerTable -Entity $Entity -Force
         $Message = "Saved the Azure Billing link for $CustomerRef$(if ($Entity.customer) { " ($($Entity.customer))" })."
-        Write-LogMessage -headers $Headers -API $APIName -tenant 'none' -message "$Message Company $CompanyId, contract $ContractId, markup $MarkupPct%, enabled $($Entity.enabled)." -sev Info
+        Write-LogMessage -headers $Headers -API $APIName -tenant 'none' -message "$Message Company $CompanyId, contract $ContractId, markup $MarkupPct% ($MarkupMethod), enabled $($Entity.enabled)." -sev Info
         $StatusCode = [HttpStatusCode]::OK
     } catch {
         $ErrorMessage = Get-CippException -Exception $_

@@ -2,9 +2,14 @@ import { Layout as DashboardLayout } from '../../../layouts/index'
 import { TabbedLayout } from '../../../layouts/TabbedLayout'
 import { CippTablePage } from '../../../components/CippComponents/CippTablePage'
 import { CippIcons } from '../../../utils/icon-registry'
-import { moneyCellRenderers } from '../../../components/CippAzureBilling/azureBillingFormat'
+import {
+  formatMarkup,
+  markupMethods,
+  moneyCellRenderers,
+} from '../../../components/CippAzureBilling/azureBillingFormat'
 import {
   AzureBillingContractField,
+  AzureBillingMarkupPreview,
   autotaskApi,
   companyField,
   option,
@@ -15,7 +20,9 @@ import tabOptions from './tabOptions.json'
 const cellRenderers = {
   ...moneyCellRenderers(['monthSell', 'monthPrice']),
   markupPct: (row) =>
-    row.linkStatus === 'Not linked' ? '' : `${row.markupPct ?? 0}%`,
+    row.linkStatus === 'Not linked'
+      ? ''
+      : formatMarkup(row.markupPct, row.markupMethod),
   // Links migrated before names were stored hold only the Autotask ids.
   companyName: (row) =>
     row.companyName || (row.companyId ? `Company ${row.companyId}` : ''),
@@ -31,6 +38,7 @@ const customerBody = (row, changes) => ({
   companyId: row.companyId ?? null,
   contractId: row.contractId ?? null,
   markupPct: row.markupPct ?? 0,
+  markupMethod: row.markupMethod === 'recover' ? 'recover' : 'add',
   billable: row.billable !== false,
   sumGroup: row.sumGroup === true,
   enabled: row.enabled !== false,
@@ -53,6 +61,13 @@ const actions = [
         label: 'Default contract',
       },
       { type: 'number', name: 'markupPct', label: 'Markup %' },
+      {
+        type: 'radio',
+        name: 'markupMethod',
+        label: 'Markup formula',
+        options: markupMethods.map(({ value, label }) => ({ value, label })),
+      },
+      { name: 'markupPreview', component: AzureBillingMarkupPreview },
       { type: 'switch', name: 'billable', label: 'Billable to the company' },
       {
         type: 'switch',
@@ -79,6 +94,7 @@ const actions = [
       company: option(row.companyId, row.companyName),
       contract: option(row.contractId, row.contractName),
       markupPct: row.markupPct ?? 0,
+      markupMethod: row.markupMethod === 'recover' ? 'recover' : 'add',
       billable: row.billable !== false,
       sumGroup: row.sumGroup === true,
       enabled: row.enabled !== false,
@@ -91,6 +107,7 @@ const actions = [
         contractId: form.contract?.value ?? null,
         markupPct:
           form.markupPct === '' || form.markupPct === null ? 0 : form.markupPct,
+        markupMethod: form.markupMethod === 'recover' ? 'recover' : 'add',
         billable: form.billable !== false,
         sumGroup: form.sumGroup === true,
         enabled: form.enabled !== false,

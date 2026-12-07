@@ -4,13 +4,31 @@ import { ApiGetCall } from '../../api/ApiCall'
 import { CippDataTable } from '../CippTable/CippDataTable'
 import { CippIcons } from '../../utils/icon-registry'
 import {
+  formatMarkup,
   formatMonth,
   groupState,
   moneyCellRenderers,
 } from './azureBillingFormat'
-import { AzureBillingContractField, companyField } from './AzureBillingFields'
+import {
+  AzureBillingContractField,
+  AzureBillingMarkupPreview,
+  companyField,
+} from './AzureBillingFields'
 
-const cellRenderers = moneyCellRenderers(['sell', 'price'])
+const cellRenderers = {
+  ...moneyCellRenderers(['sell', 'price']),
+  markupPct: (row) =>
+    row.markupPct === null || row.markupPct === undefined
+      ? ''
+      : formatMarkup(row.markupPct, row.markupMethod),
+}
+// An override's markup % uses the customer's formula, so the preview shows that one.
+const OverrideMarkupPreview = ({ formControl, row }) => (
+  <AzureBillingMarkupPreview
+    formControl={formControl}
+    method={row?.markupMethod}
+  />
+)
 const setBy = {
   customer: 'Customer default',
   override: 'Override',
@@ -57,7 +75,9 @@ const actions = [
         type: 'number',
         name: 'markupPct',
         label: 'Markup % (leave empty to keep the customer’s)',
+        helperText: 'Uses the customer’s markup formula.',
       },
+      { name: 'markupPreview', component: OverrideMarkupPreview },
       {
         type: 'autoComplete',
         name: 'billable',
@@ -148,6 +168,7 @@ export const CippAzureBillingCustomerGroups = ({ customerRef }) => {
               : ''),
         contract: item.contractId ?? '',
         markupPct: item.markupPct,
+        markupMethod: customer.markupMethod,
         billable: yesNo(item.billable),
         sell: item.sell,
         price: item.status === 'Mapped' ? item.price : null,
@@ -170,6 +191,7 @@ export const CippAzureBillingCustomerGroups = ({ customerRef }) => {
         setBy: item.groupKey === '*' ? 'Subscription override' : 'Override',
         contract: item.contractId ?? '',
         markupPct: item.markupPct,
+        markupMethod: customer.markupMethod,
         billable: yesNo(item.billable),
         sell: null,
         price: null,

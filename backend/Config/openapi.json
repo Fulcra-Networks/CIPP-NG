@@ -42074,7 +42074,7 @@
         "tags": [
           "Tools > Azure-Billing"
         ],
-        "description": "Links an Arrow customer to an Autotask company for Azure Billing, with the defaults every resource group uses unless an override says otherwise: contract, markup %, billable, and whether resource groups are summed into one charge. Replaces the customer's existing link.",
+        "description": "Links an Arrow customer to an Autotask company for Azure Billing, with the defaults every resource group uses unless an override says otherwise: contract, markup % and its formula, billable, and whether resource groups are summed into one charge. Replaces the customer's existing link.",
         "requestBody": {
           "required": false,
           "content": {
@@ -42113,6 +42113,10 @@
                   "enabled": {
                     "type": "boolean",
                     "description": "Bill this customer. Default true."
+                  },
+                  "markupMethod": {
+                    "type": "string",
+                    "description": "Markup formula: add (sell x (1 + markup %), the default) or recover (sell / (1 - markup %), so a tax of markup % on the price is recovered exactly)."
                   },
                   "markupPct": {
                     "type": "number",

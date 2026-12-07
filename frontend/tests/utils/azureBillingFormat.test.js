@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest'
 import {
   finishedMonths,
+  formatMarkup,
   formatMoney,
+  markupPrice,
   formatMonth,
   monthState,
 } from '../../src/components/CippAzureBilling/azureBillingFormat'
@@ -32,5 +34,21 @@ describe('azureBillingFormat', () => {
     expect(monthState({ fetchState: 'Requested', sendState: 'None' })).toBe(
       'Fetching from Arrow'
     )
+  })
+})
+
+describe('markupPrice', () => {
+  it('adds exactly the markup on top, or recovers a tax of it on the price', () => {
+    expect(markupPrice(100, 10, 'add')).toBe(110)
+    expect(markupPrice(100, 10, 'recover')).toBe(111.11)
+    expect(markupPrice(100, 0, 'recover')).toBe(100)
+    expect(markupPrice(1234.56, 10)).toBe(1358.02)
+    expect(markupPrice(100, 100, 'recover')).toBeNull()
+  })
+
+  it('names the formula only when there is a markup', () => {
+    expect(formatMarkup(10, 'recover')).toBe('10% (tax recovered)')
+    expect(formatMarkup(10)).toBe('10% (added on top)')
+    expect(formatMarkup(0, 'recover')).toBe('0%')
   })
 })

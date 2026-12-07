@@ -62,3 +62,38 @@ export const moneyCellRenderers = (columns) =>
   Object.fromEntries(
     columns.map((column) => [column, (row) => formatMoney(row[column])])
   )
+
+// The two markup formulas a customer can use (D-047). Matches Get-AzureBillingPrice.
+export const markupMethods = [
+  {
+    value: 'add',
+    label: 'Add on top: sell × (1 + markup %)',
+    short: 'added on top',
+  },
+  {
+    value: 'recover',
+    label: 'Recover a tax on the price: sell ÷ (1 − markup %)',
+    short: 'tax recovered',
+  },
+]
+
+// The price for a sell amount, rounded to the cent; null when the formula has no answer.
+export const markupPrice = (sell, markupPct, method = 'add') => {
+  const rate = Number(markupPct || 0) / 100
+  if (Number.isNaN(rate) || rate < 0) return null
+  const raw =
+    method === 'recover'
+      ? rate >= 1
+        ? null
+        : Number(sell) / (1 - rate)
+      : Number(sell) * (1 + rate)
+  return raw === null ? null : Math.round((raw + Number.EPSILON) * 100) / 100
+}
+
+// '10% (tax recovered)'
+export const formatMarkup = (markupPct, method) =>
+  `${markupPct ?? 0}%${
+    Number(markupPct || 0) > 0
+      ? ` (${markupMethods.find((item) => item.value === method)?.short ?? 'added on top'})`
+      : ''
+  }`

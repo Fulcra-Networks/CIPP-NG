@@ -90,6 +90,7 @@ function Invoke-ListAzureBillingCustomers {
                 contractId         = $Link.contractId
                 contractName       = $Link.contractName
                 markupPct          = $Link.markupPct
+                markupMethod       = if ("$($Link.markupMethod)" -eq 'recover') { 'recover' } else { 'add' }
                 billable           = $Link.billable
                 sumGroup           = $Link.sumGroup -eq $true
                 enabled            = $Link.enabled -ne $false

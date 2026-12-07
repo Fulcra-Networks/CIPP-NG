@@ -351,6 +351,8 @@ Describe 'Get-AzureBillingMappedCharges' {
             [pscustomobject]@{ RowKey = 'CUST1'; companyId = 10; contractId = 100; markupPct = 0; billable = $true; enabled = $true }
             [pscustomobject]@{ RowKey = 'CUST2'; companyId = 20; contractId = 200; enabled = $false }
             [pscustomobject]@{ RowKey = 'CUST3'; companyId = 30; contractId = 300; sumGroup = $true; markupPct = 5 }
+            [pscustomobject]@{ RowKey = 'CUST6'; companyId = 60; contractId = 600; markupPct = 10; markupMethod = 'recover' }
+            [pscustomobject]@{ RowKey = 'CUST7'; companyId = 70; contractId = 700; markupPct = 100; markupMethod = 'recover' }
         )
         $script:Overrides = @(
             [pscustomobject]@{ PartitionKey = 'LIC1'; RowKey = '*'; contractId = 101 }
@@ -377,6 +379,21 @@ Describe 'Get-AzureBillingMappedCharges' {
         $R = Get-Resolved -Rows @(New-RawRow 'LIC1' 'CUST1' 'APP' 12)
         $R[0].price | Should -Be 13.20d
         $R[0].markupPct | Should -Be 10
+    }
+
+    It 'prices 100.00 at 10% as 110.00 (add) or 111.11 (recover), and an override uses the customer formula' {
+        $R = Get-Resolved -Rows @((New-RawRow 'LIC9' 'CUST1' 'a' 100), (New-RawRow 'LIC6' 'CUST6' 'a' 100), (New-RawRow 'LIC1' 'CUST1' 'APP' 100))
+        $R[0].price | Should -Be 100.00d
+        $R[0].markupMethod | Should -Be 'add'
+        $R[1].price | Should -Be 111.11d
+        $R[1].markupMethod | Should -Be 'recover'
+        $R[2].price | Should -Be 110.00d
+    }
+
+    It 'leaves a recover markup of 100% unmapped' {
+        $R = Get-Resolved -Rows @(New-RawRow 'LIC7' 'CUST7' 'a' 5)
+        $R[0].status | Should -Be 'Unmapped'
+        $R[0].reason | Should -Match 'below 100%'
     }
 
     It 'never sends Marketplace, excluded, disabled or unlinked usage' {
@@ -573,6 +590,8 @@ Describe 'Azure Billing override endpoints' {
         (Invoke-Endpoint 'Invoke-ExecSetAzureBillingOverride' @{ licenseRef = 'LIC1'; group = '*'; customerRef = 'CUST1'; markupPct = 'ten' }).StatusCode | Should -Be 400
         (Invoke-Endpoint 'Invoke-ExecSetAzureBillingOverride' @{ licenseRef = 'LIC1'; group = '*'; customerRef = 'CUST1'; companyId = 1; contractId = 999 }).StatusCode | Should -Be 400
         (Invoke-Endpoint 'Invoke-ExecSetAzureBillingCustomer' @{ customerRef = 'CUST1'; companyId = 1; contractId = 999 }).StatusCode | Should -Be 400
+        (Invoke-Endpoint 'Invoke-ExecSetAzureBillingCustomer' @{ customerRef = 'CUST1'; companyId = 1; contractId = 500; markupMethod = 'divide' }).StatusCode | Should -Be 400
+        (Invoke-Endpoint 'Invoke-ExecSetAzureBillingCustomer' @{ customerRef = 'CUST1'; companyId = 1; contractId = 500; markupPct = 100; markupMethod = 'recover' }).StatusCode | Should -Be 400
         $script:Added.Count | Should -Be 0
     }
 
@@ -580,6 +599,7 @@ Describe 'Azure Billing override endpoints' {
         $R = Invoke-Endpoint 'Invoke-ExecSetAzureBillingCustomer' @{ customerRef = 'CUST1'; companyId = 1; contractId = 500; markupPct = 0 }
         $R.StatusCode | Should -Be 200
         $script:Added[0].contractId | Should -Be 500
+        $script:Added[0].markupMethod | Should -Be 'add'
         $script:Added[0].companyName | Should -Be 'Company One'
         $script:Added[0].contractName | Should -Be 'Hosting'
         $script:Added[0].enabled | Should -BeTrue
@@ -952,5 +972,19 @@ Describe 'Azure Billing history protection (D-043)' {
     It 'never writes from the legacy reader' {
         $Content = Get-Content -Path ($script:AzureBillingFiles | Where-Object Name -EQ 'Get-AzureBillingLegacyRows.ps1').FullName -Raw
         $Content | Should -Not -Match '(Add|Update|Remove)-(CIPP)?AzDataTable|New-CIPPAzStorageRequest'
+    }
+}
+
+Describe 'Get-AzureBillingPrice' {
+    It 'recovers a tax on the price exactly' {
+        foreach ($Pct in 5, 10, 11.5, 20) {
+            $Price = Get-AzureBillingPrice -Sell 1234.56 -MarkupPct $Pct -MarkupMethod recover
+            [decimal]::Round($Price * (1 - $Pct / 100), 2) | Should -BeIn @(1234.55d, 1234.56d, 1234.57d)
+        }
+    }
+
+    It 'adds exactly n% on top' {
+        Get-AzureBillingPrice -Sell 1234.56 -MarkupPct 10 | Should -Be 1358.02d
+        Get-AzureBillingPrice -Sell 1234.56 -MarkupPct 0 -MarkupMethod recover | Should -Be 1234.56d
     }
 }
