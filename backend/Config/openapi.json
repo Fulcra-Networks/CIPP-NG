@@ -17258,7 +17258,7 @@
         "tags": [
           "Tools > Azure-Billing"
         ],
-        "description": "Sends a fetched Azure Billing month to Autotask: one contract charge per charge shown in the review (ExecGetAzureBillingCharges). A month already sent, by CIPP or by the old billing tool, is refused. A month partly sent retries only the charges that did not go through. In test mode (a test contract is set in the integration settings) every charge goes to the test contract, named [TEST], and the month itself stays unsent.",
+        "description": "Sends a fetched Azure Billing month to Autotask: one contract charge per charge shown in the review (ExecGetAzureBillingCharges). A month already sent, by CIPP or by the old billing tool, is refused, in test mode too. A month partly sent retries only the charges that did not go through. In test mode (a test contract is set in the integration settings) every charge goes to the test contract, named [TEST], and the month itself stays unsent.",
         "requestBody": {
           "required": false,
           "content": {
@@ -52473,6 +52473,59 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "CIPP.Extension.Read",
+        "x-cipp-any-tenant": true
+      }
+    },
+    "/api/ListAzureBillingSentCharges": {
+      "get": {
+        "summary": "ListAzureBillingSentCharges",
+        "operationId": "ListAzureBillingSentCharges",
+        "tags": [
+          "Tools > Azure-Billing"
+        ],
+        "description": "Lists the Azure charges sent to Autotask, for one usage month or every month: customer, resource group, Autotask company and contract, cost, price, status and the Autotask charge id. Months sent by NG come from its own record; earlier months come from the old billing tool's record (source Legacy), which has no Autotask charge id. Test sends are not listed.",
+        "parameters": [
+          {
+            "name": "month",
+            "in": "query",
+            "description": "Usage month, yyyy-MM. Leave out for every month.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "description": "Not described statically: this endpoint returns the upstream response as-is, so its fields are determined by the upstream API rather than by CIPP. Call the endpoint to see the actual shape, or add a response schema in backend/Config/openapi-overrides."
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
           },
           "401": {
             "description": "Unauthorized - invalid or missing bearer token"
