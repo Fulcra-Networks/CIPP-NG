@@ -5,7 +5,7 @@ Function Invoke-ExecExtensionTest {
     .ROLE
         CIPP.Extension.Read
     .DESCRIPTION
-        Tests the stored credentials for a configured third-party integration and reports whether CIPP can connect. extensionName selects which one: HaloPSA, Syncro, Autotask, IronScales, Gradient, NinjaOne, PWPush, Hudu, Sherweb, ExternalCSP, HIBP, GitHub or CyberDrainManagedBaselines.
+        Tests the stored credentials for a configured third-party integration and reports whether CIPP can connect. extensionName selects which one: HaloPSA, Syncro, Autotask, IronScales, AzureBilling, Gradient, NinjaOne, PWPush, Hudu, Sherweb, ExternalCSP, HIBP, GitHub or CyberDrainManagedBaselines.
     #>
     [CmdletBinding()]
     param($Request, $TriggerMetadata)
@@ -57,6 +57,24 @@ Function Invoke-ExecExtensionTest {
                 $IronScalesToken = Get-IronScalesToken -Configuration $Configuration.IronScales
                 $IronScalesCompanies = Get-IronScalesCompany -Configuration $Configuration.IronScales -Token $IronScalesToken
                 $Results = [pscustomobject]@{'Results' = "Successfully Connected to IronScales ($($IronScalesCompanies.Count) companies)" }
+            }
+            'AzureBilling' {
+                $PollSeconds = "$($Configuration.AzureBilling.PollSeconds)".Trim()
+                if ($PollSeconds -and ($PollSeconds -notmatch '^\d+$' -or [int]$PollSeconds -lt 1)) {
+                    throw [System.ArgumentException]::new('The check interval must be a whole number of seconds, 1 or more.')
+                }
+                $ArrowHeaders = Get-AzureBillingToken -Configuration $Configuration.AzureBilling -Validate
+                $ArrowLicenses = @(Get-ArrowAzureLicenses -Configuration $Configuration.AzureBilling -Headers $ArrowHeaders)
+                $TestContractId = "$($Configuration.AzureBilling.TestContractId)".Trim()
+                $TestText = ''
+                if ($TestContractId) {
+                    if ($TestContractId -notmatch '^\d+$') { throw [System.ArgumentException]::new('The test contract must be an Autotask contract id (a whole number).') }
+                    Get-AutotaskToken
+                    $TestContract = Get-AutotaskAPIResource -Resource Contracts -ID $TestContractId -ErrorAction Stop
+                    if (-not $TestContract) { throw [System.Management.Automation.ItemNotFoundException]::new("Autotask has no contract $TestContractId for test mode.") }
+                    $TestText = ". Test mode is on: Send puts every charge on Autotask contract $TestContractId ($($TestContract.contractName))"
+                }
+                $Results = [pscustomobject]@{'Results' = "Successfully Connected to Arrow ($($ArrowLicenses.Count) Azure licenses)$TestText" }
             }
             'Gradient' {
                 $GradientToken = Get-GradientToken -Configuration $Configuration.Gradient

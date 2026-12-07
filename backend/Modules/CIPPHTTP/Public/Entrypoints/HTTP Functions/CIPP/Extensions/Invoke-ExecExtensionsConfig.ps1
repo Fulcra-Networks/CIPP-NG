@@ -45,6 +45,7 @@ function Invoke-ExecExtensionsConfig {
         $SecretRoutes = @(
             @{ Name = 'HaloPSA'; Fields = @('AuthURL', 'ResourceURL'); Url = $true; Secrets = { param($c) 'HaloPSA' } }
             @{ Name = 'IronScales'; Fields = @('ApiHost'); Url = $true; Secrets = { param($c) 'IronScales' } }
+            @{ Name = 'AzureBilling'; Fields = @('APIHost'); Url = $true; Secrets = { param($c) 'AzureBilling' } }
             @{ Name = 'Hudu'; Fields = @('BaseUrl'); Url = $true; Secrets = { param($c) 'Hudu'; if ($c.Hudu.CFEnabled -eq $true -and $c.CFZTNA.Enabled -eq $true) { 'CFZTNA' } } }
             @{ Name = 'PWPush'; Fields = @('BaseUrl'); Url = $true; Secrets = { param($c) if ($c.PWPush.UseBearerAuth -eq $true -or $c.PWPush.EmailAddress) { 'PWPush' }; if ($c.PWPush.CFEnabled -eq $true -and $c.CFZTNA.Enabled -eq $true) { 'CFZTNA' } } }
             @{ Name = 'NinjaOne'; Fields = @('Instance'); Secrets = { param($c) 'NinjaOne' } }
@@ -74,6 +75,12 @@ function Invoke-ExecExtensionsConfig {
                 }
             }
         }
+        # Arrow's API key is a second stored secret, sent to the same host as the API secret.
+        $ArrowHost = "$($Body.AzureBilling.APIHost)".Trim().TrimEnd('/')
+        $ArrowAuthKey = "$($Body.AzureBilling.APIAuthKey)"
+        if ($ArrowHost -and $ArrowHost -ne "$($StoredConfig.AzureBilling.APIHost)".Trim().TrimEnd('/') -and (-not $ArrowAuthKey -or $ArrowAuthKey -eq 'SentToKeyVault')) {
+            $Refusals.Add('The Arrow Azure Billing settings change where the Arrow API key is sent, so the stored key is not reused. Enter the Arrow API key again to save.')
+        }
         if ($Body.ExternalCSP.Enabled -eq $true) {
             # One CSP provider serves purchases at a time; the licence endpoints dispatch on whichever is enabled.
             if ($Body.Sherweb.Enabled -eq $true) {
@@ -92,9 +99,9 @@ function Invoke-ExecExtensionsConfig {
             if ($Body.$Extension -isnot [pscustomobject]) { continue }
             $Fields = @($Body.$Extension.PSObject.Properties.Name; $StoredConfig.$Extension.PSObject.Properties.Name) | Where-Object { $_ -and $_ -notin @('ResetPassword', 'NextSync') } | Select-Object -Unique
             foreach ($Field in $Fields) {
-                if ($Field -eq 'APIKey') {
-                    if ($Body.$Extension.APIKey -and $Body.$Extension.APIKey -ne 'SentToKeyVault') {
-                        $Changes["$Extension.APIKey"] = 'new key entered'
+                if ($Field -eq 'APIKey' -or ($Extension -eq 'AzureBilling' -and $Field -eq 'APIAuthKey')) {
+                    if ($Body.$Extension.$Field -and $Body.$Extension.$Field -ne 'SentToKeyVault') {
+                        $Changes["$Extension.$Field"] = 'new key entered'
                     }
                     continue
                 }
@@ -130,7 +137,11 @@ function Invoke-ExecExtensionsConfig {
         }
 
         # The property name becomes the stored secret's name, so only the extensions the settings form posts may store one.
-        $KnownExtensions = @('Autotask', 'AutotaskPSA', 'CFZTNA', 'cippapi', 'ConnectWisePSA', 'CyberDrainManagedBaselines', 'ExternalCSP', 'GitHub', 'Gradient', 'HaloPSA', 'HIBP', 'Hudu', 'IronScales', 'KaseyaBMS', 'NinjaOne', 'Pax8', 'PWPush', 'Sherweb', 'Syncro')
+        if ($ArrowAuthKey -and $ArrowAuthKey -ne 'SentToKeyVault') {
+            $null = Set-ExtensionAPIKey -Extension 'AzureBillingKey' -APIKey $ArrowAuthKey
+            $Body.AzureBilling.APIAuthKey = 'SentToKeyVault'
+        }
+        $KnownExtensions = @('Autotask', 'AutotaskPSA', 'AzureBilling', 'CFZTNA', 'cippapi', 'ConnectWisePSA', 'CyberDrainManagedBaselines', 'ExternalCSP', 'GitHub', 'Gradient', 'HaloPSA', 'HIBP', 'Hudu', 'IronScales', 'KaseyaBMS', 'NinjaOne', 'Pax8', 'PWPush', 'Sherweb', 'Syncro')
         foreach ($APIKey in $Body.PSObject.Properties.Name) {
             Write-Information "Working on $APIKey"
             if ($APIKey -notin $KnownExtensions) {

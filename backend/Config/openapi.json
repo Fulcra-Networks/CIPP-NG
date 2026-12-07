@@ -160,6 +160,9 @@
       "name": "Tenant > Tools"
     },
     {
+      "name": "Tools > Azure-Billing"
+    },
+    {
       "name": "Tools > Breach-Lookup"
     },
     {
@@ -16983,6 +16986,367 @@
         "x-cipp-role": "CIPP.SuperAdmin.ReadWrite"
       }
     },
+    "/api/ExecAzureBillingFetch": {
+      "post": {
+        "summary": "ExecAzureBillingFetch",
+        "operationId": "ExecAzureBillingFetch",
+        "tags": [
+          "Tools > Azure-Billing"
+        ],
+        "description": "Starts fetching a month's Azure usage from Arrow: one Consumption Detail V2 export per Azure license. Returns the month's fetch progress; call ExecAzureBillingFetchStatus every pollSeconds until fetchState is Ready. A month already sent to Autotask is refused.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "billMonth": {
+                    "type": "string",
+                    "description": "The usage month to fetch, yyyy-MM. Only a finished month can be fetched."
+                  },
+                  "force": {
+                    "type": "boolean",
+                    "description": "Request every license again, replacing the month's fetched data. Without it, a fetch already started is only checked."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "Not described statically: this endpoint returns the upstream response as-is, so its fields are determined by the upstream API rather than by CIPP. Call the endpoint to see the actual shape, or add a response schema in backend/Config/openapi-overrides."
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          },
+          "409": {
+            "description": "Conflict - the resource already exists or is in a conflicting state"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "CIPP.Extension.ReadWrite",
+        "x-cipp-any-tenant": true
+      }
+    },
+    "/api/ExecAzureBillingFetchStatus": {
+      "post": {
+        "summary": "ExecAzureBillingFetchStatus",
+        "operationId": "ExecAzureBillingFetchStatus",
+        "tags": [
+          "Tools > Azure-Billing"
+        ],
+        "description": "Checks a month's Arrow exports and returns the fetch progress. Exports Arrow has finished are downloaded and totalled by resource group. The billing wizard calls this every pollSeconds while a fetch is running.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "billMonth": {
+                    "type": "string",
+                    "description": "The usage month, yyyy-MM."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "Derived from the fields written into the storage table it reads. Fields taken from the storage writers may be omitted by this endpoint, and the response may carry computed fields not listed here.",
+                  "properties": {
+                    "config": {
+                      "type": "string",
+                      "x-cipp-field-source": "storage"
+                    },
+                    "ETag": {
+                      "type": "string",
+                      "x-cipp-field-source": "storage"
+                    },
+                    "PartitionKey": {
+                      "x-cipp-field-source": "storage"
+                    },
+                    "RowKey": {
+                      "x-cipp-field-source": "storage"
+                    },
+                    "Timestamp": {
+                      "type": "string",
+                      "x-cipp-field-source": "storage"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "CIPP.Extension.ReadWrite",
+        "x-cipp-any-tenant": true
+      }
+    },
+    "/api/ExecAzureBillingMigrateMappings": {
+      "post": {
+        "summary": "ExecAzureBillingMigrateMappings",
+        "operationId": "ExecAzureBillingMigrateMappings",
+        "tags": [
+          "Tools > Azure-Billing"
+        ],
+        "description": "Builds Azure Billing customer links and overrides from the old tool's resource group mappings, for the licenses Arrow lists in a fetched month. Returns a report that compares that month's charges under the old mappings and the new ones. Nothing is saved unless dryRun is false. Customers that already have a link are left unchanged.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "billMonth": {
+                    "type": "string",
+                    "description": "The fetched usage month to compare, yyyy-MM. Defaults to the latest fetched month."
+                  },
+                  "dryRun": {
+                    "type": "boolean",
+                    "description": "Save the links and overrides. Without it the report is only a preview."
+                  },
+                  "skipCustomerRefs": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "Derived from the fields the endpoint selects onto each record. The response may carry more; these are the ones known to exist.",
+                  "properties": {
+                    "BillingCodeId": {
+                      "x-cipp-field-source": "backend"
+                    },
+                    "ChargeNameTemplate": {
+                      "x-cipp-field-source": "backend"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "CIPP.Extension.ReadWrite",
+        "x-cipp-any-tenant": true
+      }
+    },
+    "/api/ExecAzureBillingResetTest": {
+      "post": {
+        "summary": "ExecAzureBillingResetTest",
+        "operationId": "ExecAzureBillingResetTest",
+        "tags": [
+          "Tools > Azure-Billing"
+        ],
+        "description": "Clears the record of an Azure Billing test send for a month, so the month can be test-sent again. Only test sends are touched; the real month is never changed. The test charges already in Autotask are listed so they can be deleted from the test contract by hand.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "billMonth": {
+                    "type": "string",
+                    "description": "Usage month whose test send is cleared, yyyy-MM."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "Not described statically: this endpoint returns the upstream response as-is, so its fields are determined by the upstream API rather than by CIPP. Call the endpoint to see the actual shape, or add a response schema in backend/Config/openapi-overrides."
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          },
+          "409": {
+            "description": "Conflict - the resource already exists or is in a conflicting state"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "CIPP.Extension.ReadWrite",
+        "x-cipp-any-tenant": true
+      }
+    },
+    "/api/ExecAzureBillingSend": {
+      "post": {
+        "summary": "ExecAzureBillingSend",
+        "operationId": "ExecAzureBillingSend",
+        "tags": [
+          "Tools > Azure-Billing"
+        ],
+        "description": "Sends a fetched Azure Billing month to Autotask: one contract charge per charge shown in the review (ExecGetAzureBillingCharges). A month already sent, by CIPP or by the old billing tool, is refused, in test mode too. A month partly sent retries only the charges that did not go through. In test mode (a test contract is set in the integration settings) every charge goes to the test contract, named [TEST], and the month itself stays unsent.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "billMonth": {
+                    "type": "string",
+                    "description": "Usage month to send, yyyy-MM."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "Derived from the fields the endpoint selects onto each record. The response may carry more; these are the ones known to exist.",
+                  "properties": {
+                    "billingCodeID": {
+                      "x-cipp-field-source": "backend"
+                    },
+                    "chargeType": {
+                      "x-cipp-field-source": "backend"
+                    },
+                    "contractID": {
+                      "x-cipp-field-source": "backend"
+                    },
+                    "datePurchased": {
+                      "x-cipp-field-source": "backend"
+                    },
+                    "isBillableToCompany": {
+                      "x-cipp-field-source": "backend"
+                    },
+                    "name": {
+                      "x-cipp-field-source": "backend"
+                    },
+                    "status": {
+                      "x-cipp-field-source": "backend"
+                    },
+                    "unitCost": {
+                      "x-cipp-field-source": "backend"
+                    },
+                    "unitPrice": {
+                      "x-cipp-field-source": "backend"
+                    },
+                    "unitQuantity": {
+                      "x-cipp-field-source": "backend"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "207": {
+            "description": "Partial success - some items failed; per-item results are in the body"
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          },
+          "409": {
+            "description": "Conflict - the resource already exists or is in a conflicting state"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "CIPP.Extension.ReadWrite",
+        "x-cipp-any-tenant": true
+      }
+    },
     "/api/ExecBackendURLs": {
       "get": {
         "summary": "ExecBackendURLs",
@@ -25920,7 +26284,7 @@
         "tags": [
           "CIPP > Extensions"
         ],
-        "description": "Tests the stored credentials for a configured third-party integration and reports whether CIPP can connect. extensionName selects which one: HaloPSA, Syncro, Autotask, IronScales, Gradient, NinjaOne, PWPush, Hudu, Sherweb, ExternalCSP, HIBP, GitHub or CyberDrainManagedBaselines.",
+        "description": "Tests the stored credentials for a configured third-party integration and reports whether CIPP can connect. extensionName selects which one: HaloPSA, Syncro, Autotask, IronScales, AzureBilling, Gradient, NinjaOne, PWPush, Hudu, Sherweb, ExternalCSP, HIBP, GitHub or CyberDrainManagedBaselines.",
         "parameters": [
           {
             "name": "extensionName",
@@ -25930,6 +26294,7 @@
               "type": "string",
               "enum": [
                 "Autotask",
+                "AzureBilling",
                 "CIPP-API",
                 "CyberDrainManagedBaselines",
                 "ExternalCSP",
@@ -27120,6 +27485,61 @@
           }
         ],
         "x-cipp-role": "CIPP.Core.Read",
+        "x-cipp-any-tenant": true
+      }
+    },
+    "/api/ExecGetAzureBillingCharges": {
+      "post": {
+        "summary": "ExecGetAzureBillingCharges",
+        "operationId": "ExecGetAzureBillingCharges",
+        "tags": [
+          "Tools > Azure-Billing"
+        ],
+        "description": "Reviews a fetched Azure Billing month before it is sent: each resource group with its Autotask mapping and price, the charges Send would create, and a per-customer comparison with the charges sent for the previous month.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "billMonth": {
+                    "type": "string",
+                    "description": "Usage month to review, yyyy-MM."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "Not described statically: this endpoint returns the upstream response as-is, so its fields are determined by the upstream API rather than by CIPP. Call the endpoint to see the actual shape, or add a response schema in backend/Config/openapi-overrides."
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "CIPP.Extension.Read",
         "x-cipp-any-tenant": true
       }
     },
@@ -37101,6 +37521,64 @@
         "x-cipp-role": "Endpoint.Application.ReadWrite"
       }
     },
+    "/api/ExecRemoveAzureBillingOverride": {
+      "post": {
+        "summary": "ExecRemoveAzureBillingOverride",
+        "operationId": "ExecRemoveAzureBillingOverride",
+        "tags": [
+          "Tools > Azure-Billing"
+        ],
+        "description": "Removes an Azure Billing override, so the resource group goes back to the customer's defaults.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "group": {
+                    "type": "string",
+                    "description": "Resource group name, or * for the whole license."
+                  },
+                  "licenseRef": {
+                    "type": "string",
+                    "description": "Arrow license reference."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandardResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "CIPP.Extension.ReadWrite",
+        "x-cipp-any-tenant": true
+      }
+    },
     "/api/ExecRemoveCippCveException": {
       "post": {
         "summary": "ExecRemoveCippCveException",
@@ -41587,6 +42065,186 @@
           }
         ],
         "x-cipp-role": "Endpoint.Autopilot.ReadWrite"
+      }
+    },
+    "/api/ExecSetAzureBillingCustomer": {
+      "post": {
+        "summary": "ExecSetAzureBillingCustomer",
+        "operationId": "ExecSetAzureBillingCustomer",
+        "tags": [
+          "Tools > Azure-Billing"
+        ],
+        "description": "Links an Arrow customer to an Autotask company for Azure Billing, with the defaults every resource group uses unless an override says otherwise: contract, markup % and its formula, billable, and whether resource groups are summed into one charge. Replaces the customer's existing link.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "billable": {
+                    "type": "boolean",
+                    "description": "Charges are billable to the company. Default true."
+                  },
+                  "billingCodeId": {
+                    "type": "integer",
+                    "description": "Optional billing code id, replacing the global setting for this customer."
+                  },
+                  "chargeNameTemplate": {
+                    "type": "string",
+                    "description": "Optional charge name, replacing the global setting for this customer. Tokens: {rg}, {license}, {subscription}, {customer}."
+                  },
+                  "companyId": {
+                    "type": "integer",
+                    "description": "Autotask company id."
+                  },
+                  "contractId": {
+                    "type": "integer",
+                    "description": "Default Autotask contract id. Needs companyId."
+                  },
+                  "customer": {
+                    "type": "string",
+                    "description": "Arrow customer name, for display."
+                  },
+                  "customerRef": {
+                    "type": "string",
+                    "description": "Arrow customer reference (Customer Xsp Ref)."
+                  },
+                  "enabled": {
+                    "type": "boolean",
+                    "description": "Bill this customer. Default true."
+                  },
+                  "markupMethod": {
+                    "type": "string",
+                    "description": "Markup formula: add (sell x (1 + markup %), the default) or recover (sell / (1 - markup %), so a tax of markup % on the price is recovered exactly)."
+                  },
+                  "markupPct": {
+                    "type": "number",
+                    "description": "Markup in percent (10 = 10%), 0 to 100."
+                  },
+                  "sumGroup": {
+                    "type": "boolean",
+                    "description": "Sum this customer's resource groups into one charge per contract."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandardResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "CIPP.Extension.ReadWrite",
+        "x-cipp-any-tenant": true
+      }
+    },
+    "/api/ExecSetAzureBillingOverride": {
+      "post": {
+        "summary": "ExecSetAzureBillingOverride",
+        "operationId": "ExecSetAzureBillingOverride",
+        "tags": [
+          "Tools > Azure-Billing"
+        ],
+        "description": "Sets an Azure Billing override for one resource group of an Arrow license, or for the whole license with group '*'. Only the fields given replace the customer's defaults; exclude stops the resource group being sent. Replaces any existing override for the same license and group.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "billable": {
+                    "type": "boolean",
+                    "description": "Billable to the company, replacing the customer's. Leave out to inherit."
+                  },
+                  "companyId": {
+                    "type": "integer",
+                    "description": "Autotask company id, replacing the customer's."
+                  },
+                  "contractId": {
+                    "type": "integer",
+                    "description": "Autotask contract id, replacing the customer's default. Needs companyId."
+                  },
+                  "customerRef": {
+                    "type": "string",
+                    "description": "Arrow customer reference that owns the license."
+                  },
+                  "exclude": {
+                    "type": "boolean",
+                    "description": "Never send this resource group."
+                  },
+                  "group": {
+                    "type": "string",
+                    "description": "Resource group name, or * for the whole license."
+                  },
+                  "licenseRef": {
+                    "type": "string",
+                    "description": "Arrow license reference the resource group belongs to."
+                  },
+                  "markupPct": {
+                    "type": "number",
+                    "description": "Markup in percent (10 = 10%), replacing the customer's. Leave out to inherit."
+                  },
+                  "sumGroup": {
+                    "type": "boolean",
+                    "description": "Sum into one charge per contract, replacing the customer's. Leave out to inherit."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandardResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "CIPP.Extension.ReadWrite",
+        "x-cipp-any-tenant": true
       }
     },
     "/api/ExecSetCalendarProcessing": {
@@ -51564,6 +52222,325 @@
           }
         ],
         "x-cipp-role": "Tenant.Directory.Read"
+      }
+    },
+    "/api/ListAzureBillingAutotask": {
+      "get": {
+        "summary": "ListAzureBillingAutotask",
+        "operationId": "ListAzureBillingAutotask",
+        "tags": [
+          "Tools > Azure-Billing"
+        ],
+        "description": "Lists the Autotask records Azure Billing links to: active customer companies, a company's active recurring contracts, or the billing codes Azure charges can use.",
+        "parameters": [
+          {
+            "name": "companyId",
+            "in": "query",
+            "description": "Autotask company id, for type contracts.",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "description": "Not described statically: this endpoint returns the upstream response as-is, so its fields are determined by the upstream API rather than by CIPP. Call the endpoint to see the actual shape, or add a response schema in backend/Config/openapi-overrides."
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "CIPP.Extension.Read",
+        "x-cipp-any-tenant": true
+      }
+    },
+    "/api/ListAzureBillingCustomers": {
+      "get": {
+        "summary": "ListAzureBillingCustomers",
+        "operationId": "ListAzureBillingCustomers",
+        "tags": [
+          "Tools > Azure-Billing"
+        ],
+        "description": "Lists Arrow customers with their Azure Billing link to Autotask (company, default contract, markup), their resource group overrides, and how each resource group in the latest fetched month resolves.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "description": "Derived from the columns the CIPP UI renders. The response may carry more; these are the ones known to exist.",
+                    "properties": {
+                      "billable": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "companyName": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "contractName": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "customer": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "linkStatus": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "markupPct": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "monthPrice": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "monthSell": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "overrideCount": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "sumGroup": {
+                        "x-cipp-field-source": "frontend"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "CIPP.Extension.Read",
+        "x-cipp-any-tenant": true
+      }
+    },
+    "/api/ListAzureBillingRuns": {
+      "get": {
+        "summary": "ListAzureBillingRuns",
+        "operationId": "ListAzureBillingRuns",
+        "tags": [
+          "Tools > Azure-Billing"
+        ],
+        "description": "Lists Azure Billing months: fetch state, Arrow totals (cost and sell), latest usage day, and whether the month was sent to Autotask and for how much. sentSource says whether NG or the old billing tool (Legacy) sent it.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "description": "Derived from the fields written into the storage table it reads, and the columns the CIPP UI renders. Fields taken from the storage writers may be omitted by this endpoint, and the response may carry computed fields not listed here.",
+                    "properties": {
+                      "arrowSell": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "buyTotal": {
+                        "type": "number",
+                        "x-cipp-field-source": "storage"
+                      },
+                      "chargeCount": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "ETag": {
+                        "type": "string",
+                        "x-cipp-field-source": "storage"
+                      },
+                      "exportCount": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "failedCount": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "fetchState": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "lineCount": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "name": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "PartitionKey": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "previousSellTotal": {
+                        "type": "number",
+                        "x-cipp-field-source": "storage"
+                      },
+                      "pricingBasis": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "reachesMonthEnd": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "readyAt": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "requestedAt": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "requestedBy": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "RowKey": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "sellTotal": {
+                        "type": "number",
+                        "x-cipp-field-source": "storage"
+                      },
+                      "sendState": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "sentAt": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "sentBy": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "sentToAutotask": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "sentTotal": {
+                        "type": "number",
+                        "x-cipp-field-source": "storage"
+                      },
+                      "state": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "testContractId": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "Timestamp": {
+                        "type": "string",
+                        "x-cipp-field-source": "storage"
+                      },
+                      "totalsStable": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "usageMax": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "usageThrough": {
+                        "x-cipp-field-source": "frontend"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "CIPP.Extension.Read",
+        "x-cipp-any-tenant": true
+      }
+    },
+    "/api/ListAzureBillingSentCharges": {
+      "get": {
+        "summary": "ListAzureBillingSentCharges",
+        "operationId": "ListAzureBillingSentCharges",
+        "tags": [
+          "Tools > Azure-Billing"
+        ],
+        "description": "Lists the Azure charges sent to Autotask, for one usage month or every month: customer, resource group, Autotask company and contract, cost, price, status and the Autotask charge id. Months sent by NG come from its own record; earlier months come from the old billing tool's record (source Legacy), which has no Autotask charge id. Test sends are not listed.",
+        "parameters": [
+          {
+            "name": "month",
+            "in": "query",
+            "description": "Usage month, yyyy-MM. Leave out for every month.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "description": "Not described statically: this endpoint returns the upstream response as-is, so its fields are determined by the upstream API rather than by CIPP. Call the endpoint to see the actual shape, or add a response schema in backend/Config/openapi-overrides."
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "CIPP.Extension.Read",
+        "x-cipp-any-tenant": true
       }
     },
     "/api/ListBaselineAlignment": {
