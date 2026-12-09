@@ -1,0 +1,12 @@
+[
+  {
+    "label": "Runs",
+    "path": "/tools/contract-review",
+    "icon": "FactCheck"
+  },
+  {
+    "label": "Tenants",
+    "path": "/tools/contract-review/tenants",
+    "icon": "Link"
+  }
+]
