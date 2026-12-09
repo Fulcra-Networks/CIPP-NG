@@ -141,7 +141,7 @@ function Invoke-ExecExtensionsConfig {
             $null = Set-ExtensionAPIKey -Extension 'AzureBillingKey' -APIKey $ArrowAuthKey
             $Body.AzureBilling.APIAuthKey = 'SentToKeyVault'
         }
-        $KnownExtensions = @('Autotask', 'AutotaskPSA', 'AzureBilling', 'CFZTNA', 'cippapi', 'ConnectWisePSA', 'CyberDrainManagedBaselines', 'ExternalCSP', 'GitHub', 'Gradient', 'HaloPSA', 'HIBP', 'Hudu', 'IronScales', 'KaseyaBMS', 'NinjaOne', 'Pax8', 'PWPush', 'Sherweb', 'Syncro')
+        $KnownExtensions = @('Autotask', 'AutotaskPSA', 'AzureBilling', 'CFZTNA', 'cippapi', 'ConnectWisePSA', 'ContractReview', 'CyberDrainManagedBaselines', 'ExternalCSP', 'GitHub', 'Gradient', 'HaloPSA', 'HIBP', 'Hudu', 'IronScales', 'KaseyaBMS', 'NinjaOne', 'Pax8', 'PWPush', 'Sherweb', 'Syncro')
         foreach ($APIKey in $Body.PSObject.Properties.Name) {
             Write-Information "Working on $APIKey"
             if ($APIKey -notin $KnownExtensions) {
