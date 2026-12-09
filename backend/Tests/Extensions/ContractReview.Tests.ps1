@@ -1,0 +1,461 @@
+# Pester tests for Contract Review: units by date, the tenant checks (User Service, PC Service, Devices not on
+# contract), the License Review, the run's post-execution and the endpoints' guards. All data is made up.
+
+BeforeAll {
+    $BackendRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSCommandPath))
+    Add-Type -Path (Join-Path $BackendRoot 'Shared/CIPPSharp/bin/CIPPSharp.dll') -ErrorAction SilentlyContinue
+    $Files = @(
+        Get-ChildItem (Join-Path $BackendRoot 'Modules/CippExtensions/Public/ContractReview') -Filter *.ps1
+        Get-ChildItem (Join-Path $BackendRoot 'Modules/CippExtensions/Private/ContractReview') -Filter *.ps1
+        Get-ChildItem (Join-Path $BackendRoot 'Modules/CIPPHTTP/Public/Entrypoints/HTTP Functions/Tools/Contract-Review') -Filter *.ps1
+    )
+
+    function Get-CIPPTable { param([string]$TableName) @{ Context = $TableName } }
+    function Get-CIPPAzDataTableEntity { [CmdletBinding()] param($Context, $Filter, $Property) }
+    function Add-CIPPAzDataTableEntity { [CmdletBinding()] param($Context, $Entity, [switch]$Force, $OperationType) }
+    function Remove-AzDataTableEntity { [CmdletBinding()] param($Context, $Entity, [switch]$Force) }
+    function Get-Tenants { [CmdletBinding()] param($TenantFilter, [switch]$IncludeErrors) }
+    function Get-CIPPTenantLookup { param($Tenants) @{} }
+    function Get-CIPPDbItem { [CmdletBinding()] param($TenantFilter, $Type, [switch]$CountsOnly, [switch]$ByTenant, $Partition) }
+    function Get-AutotaskToken { param($Configuration) }
+    function Get-AutotaskAPIResource { [CmdletBinding()] param($Resource, $SearchQuery) }
+    function Get-AzureBillingAutotaskNames { param($CompanyId, $ContractId) }
+    function Start-CIPPOrchestrator { param($InputObject) }
+    function ConvertTo-CIPPODataFilterValue { param($Value, $Type) "$Value".Replace("'", "''") }
+    function Write-LogMessage { param($API, $tenant, $message, $sev, $LogData, $headers) }
+    function Get-CippException { param($Exception) [pscustomobject]@{ NormalizedError = $Exception.Exception.Message } }
+    function Get-CippErrorStatusCode {
+        param($ErrorRecord)
+        if ($ErrorRecord.Exception -is [System.ArgumentException]) { [System.Net.HttpStatusCode]::BadRequest }
+        elseif ($ErrorRecord.Exception -is [System.Management.Automation.ItemNotFoundException]) { [System.Net.HttpStatusCode]::NotFound }
+        else { [System.Net.HttpStatusCode]::InternalServerError }
+    }
+    ([PSObject].Assembly.GetType('System.Management.Automation.TypeAccelerators')).GetMethod('Add').Invoke(
+        $null, @('HttpStatusCode', [System.Net.HttpStatusCode]))
+    class HttpResponseContext { [int]$StatusCode; [object]$Body }
+
+    foreach ($File in $Files) { . $File.FullName }
+
+    $script:TenantId = '00000000-0000-4000-8000-000000000001'
+    $script:Domain = 'contoso.onmicrosoft.com'
+    $script:Bp = 'cbdc14ab-d96c-4c30-b9f4-6ada7cdc1d46'
+
+    function New-Link {
+        param([long]$CompanyId = 1001, [string]$Name = 'Contoso Ltd', [long]$ContractId = 5001, [long[]]$User = @(201), [long[]]$Pc = @(301), [string[]]$Skus = @(), $Enabled = $true)
+        [pscustomobject]@{
+            PartitionKey   = $script:TenantId
+            RowKey         = "$CompanyId"
+            companyName    = $Name
+            contractId     = $ContractId
+            contractName   = "$Name Managed Services"
+            userServiceIds = ConvertTo-Json -InputObject @($User) -Compress
+            pcServiceIds   = ConvertTo-Json -InputObject @($Pc) -Compress
+            userSkuIds     = ConvertTo-Json -InputObject @($Skus) -Compress
+            enabled        = $Enabled
+        }
+    }
+    function New-UnitRow {
+        param([long]$ServiceId, [string]$Start, [string]$End, [int]$Units, [long]$ContractId = 5001)
+        [pscustomobject]@{ contractID = $ContractId; serviceID = $ServiceId; startDate = [datetime]::ParseExact($Start, 'yyyy-MM-dd', $null); endDate = [datetime]::ParseExact($End, 'yyyy-MM-dd', $null); units = $Units }
+    }
+    function New-GroupRow {
+        param([string]$Name, [string[]]$Members, [string]$Sku = $script:Bp, [switch]$Dynamic)
+        $Group = [ordered]@{
+            id               = [guid]::NewGuid().ToString()
+            displayName      = $Name
+            assignedLicenses = @(@{ skuId = $Sku })
+            groupTypes       = @(if ($Dynamic) { 'DynamicMembership' })
+            members          = @(foreach ($Member in $Members) { @{ id = $Member; userPrincipalName = "$Member@contoso.com" } })
+        }
+        [pscustomobject]@{ PartitionKey = $script:Domain; RowKey = "Groups-$($Group.id)"; Data = ($Group | ConvertTo-Json -Depth 5 -Compress) }
+    }
+    function New-Ci {
+        param([long]$Id, [long]$ServiceId = 301, [bool]$Active = $true, [string]$Serial = '', $Spare)
+        [pscustomobject]@{
+            id                = $Id
+            referenceTitle    = "PC-$Id"
+            serviceID         = $ServiceId
+            isActive          = $Active
+            serialNumber      = $Serial
+            userDefinedFields = @([pscustomobject]@{ name = 'Spare'; value = $Spare })
+        }
+    }
+    function Invoke-TenantReview {
+        Push-ContractReviewTenant -Item ([pscustomobject]@{ RunId = '0000000000000000001'; CustomerId = $script:TenantId; CompareDate = '2030-04-01'; Today = '2030-03-10'; CategoryIds = @() })
+    }
+}
+
+Describe 'Push-ContractReviewTenant' {
+    BeforeEach {
+        $script:Written = [System.Collections.Generic.List[object]]::new()
+        $script:Links = @(New-Link)
+        $script:UnitRows = @(New-UnitRow 201 '2030-03-01' '2030-04-30' 4; New-UnitRow 301 '2030-03-01' '2030-04-30' 2)
+        $script:Groups = @(New-GroupRow 'Licensed users' @('u1', 'u2', 'u3', 'u4'))
+        $script:CacheTimestamp = [datetimeoffset]::UtcNow.AddHours(-2)
+        $script:ServiceCis = @(New-Ci 1 -Serial 'SN1'; New-Ci 2 -Serial 'SN2')
+        $script:LooseCis = @()
+        Mock Write-LogMessage {}
+        Mock Get-Tenants { [pscustomobject]@{ customerId = $script:TenantId; displayName = 'Contoso'; defaultDomainName = $script:Domain } }
+        Mock Get-CIPPAzDataTableEntity { $script:Links }
+        Mock Get-AutotaskServices { [pscustomobject]@{ id = 201; name = 'Managed User' }; [pscustomobject]@{ id = 202; name = 'Managed User Plus' }; [pscustomobject]@{ id = 301; name = 'Managed PC' } }
+        Mock Get-AutotaskContractServiceUnits { @($script:UnitRows).Where({ $_.contractID -eq $ContractId }) }
+        Mock Get-CIPPDbItem { if ($CountsOnly) { if ($script:CacheTimestamp) { [pscustomobject]@{ RowKey = 'Groups-Count'; Timestamp = $script:CacheTimestamp } } } else { $script:Groups } }
+        Mock Get-AutotaskConfigurationItems { if ($CompanyId -ne 1001) { return } if ($NoContract) { $script:LooseCis } else { $script:ServiceCis } }
+        Mock Add-CIPPAzDataTableEntity { foreach ($Row in @($Entity)) { $script:Written.Add($Row) } }
+    }
+
+    Context 'units by date' {
+        It 'sums the rows covering the compare date, across a mid-month split' {
+            $script:UnitRows = @(
+                New-UnitRow 201 '2030-03-01' '2030-03-06' 3
+                New-UnitRow 201 '2030-03-07' '2030-03-31' 4
+                New-UnitRow 201 '2030-04-01' '2030-04-30' 2
+                New-UnitRow 201 '2030-04-01' '2030-04-30' 2
+                New-UnitRow 301 '2030-03-01' '2030-04-30' 2
+            )
+            Invoke-TenantReview
+            $User = $script:Written.Where({ $_.checkId -eq 'UserServiceUnits' })[0]
+            $User.status | Should -Be 'OK'
+            $User.actual | Should -Be 4
+            $User.check | Should -Be 'Licensed users members = Managed User units from 2030-04-01'
+        }
+
+        It 'shows a decrease already scheduled and compares against it' {
+            $script:UnitRows = @(New-UnitRow 201 '2030-03-01' '2030-03-31' 6; New-UnitRow 201 '2030-04-01' '2030-04-30' 4; New-UnitRow 301 '2030-03-01' '2030-04-30' 2)
+            Invoke-TenantReview
+            $User = $script:Written.Where({ $_.checkId -eq 'UserServiceUnits' })[0]
+            $User.status | Should -Be 'OK'
+            $User.detail | Should -Be 'Scheduled change already on the contract: Managed User 6 now -> 4 from 2030-04-01.'
+        }
+
+        It 'reports an Error when no row covers the compare date' {
+            $script:UnitRows = @(New-UnitRow 201 '2030-03-01' '2030-03-31' 4; New-UnitRow 301 '2030-03-01' '2030-04-30' 2)
+            Invoke-TenantReview
+            $NoUnits = $script:Written.Where({ $_.checkId -eq 'UserServiceNoUnits' })
+            $NoUnits.Count | Should -Be 1
+            $NoUnits[0].status | Should -Be 'Error'
+            $NoUnits[0].detail | Should -BeLike 'No units for Managed User on Contoso Ltd*from 2030-04-01*'
+        }
+    }
+
+    Context 'User Service Review' {
+        It 'counts members once across groups that assign the license, and ignores other groups' {
+            $script:Groups = @(
+                New-GroupRow 'Licensed A' @('u1', 'u2', 'u3')
+                New-GroupRow 'Licensed B' @('u3', 'u4')
+                New-GroupRow 'Other license' @('u5', 'u6') -Sku '11111111-1111-4111-8111-111111111111'
+            )
+            $script:UnitRows = @(New-UnitRow 201 '2030-03-01' '2030-04-30' 5; New-UnitRow 301 '2030-03-01' '2030-04-30' 2)
+            Invoke-TenantReview
+            $User = $script:Written.Where({ $_.checkId -eq 'UserServiceUnits' })[0]
+            $User.status | Should -Be 'Mismatch'
+            $User.expected | Should -Be 4
+            $User.actual | Should -Be 5
+            $User.check | Should -Be 'Licensed A, Licensed B members = Managed User units from 2030-04-01'
+            $User.action | Should -Be 'Decrease Managed User from 5 to 4, effective 2030-04-01 (1st of the following month).'
+        }
+
+        It 'asks for an increase from the onboarding date when there are more users than units' {
+            $script:UnitRows = @(New-UnitRow 201 '2030-03-01' '2030-04-30' 3; New-UnitRow 301 '2030-03-01' '2030-04-30' 2)
+            Invoke-TenantReview
+            $script:Written.Where({ $_.checkId -eq 'UserServiceUnits' })[0].action | Should -Be "Increase Managed User from 3 to 4, effective each new user's onboarding date."
+        }
+
+        It 'sums the units of every company on a shared tenant' {
+            $script:Links = @(New-Link; New-Link -CompanyId 1002 -Name 'Contoso Labs' -ContractId 5002 -Pc @())
+            $script:UnitRows = @(
+                New-UnitRow 201 '2030-03-01' '2030-04-30' 3
+                New-UnitRow 301 '2030-03-01' '2030-04-30' 2
+                New-UnitRow 201 '2030-03-01' '2030-04-30' 1 -ContractId 5002
+            )
+            Invoke-TenantReview
+            $User = $script:Written.Where({ $_.checkId -eq 'UserServiceUnits' })[0]
+            $User.status | Should -Be 'OK'
+            $User.actual | Should -Be 4
+            $User.companyId | Should -Be ''
+            $User.detail | Should -Be 'Units per company: Contoso Labs 1, Contoso Ltd 3. Decide which contract changes.'
+        }
+
+        It 'uses the licenses chosen on the link instead of the default' {
+            $Sku = '22222222-2222-4222-8222-222222222222'
+            $script:Links = @(New-Link -Skus @($Sku))
+            $script:Groups = @(New-GroupRow 'Default license' @('u1'); New-GroupRow 'Chosen license' @('u1', 'u2', 'u3', 'u4') -Sku $Sku)
+            Invoke-TenantReview
+            $script:Written.Where({ $_.checkId -eq 'UserServiceUnits' })[0].check | Should -BeLike 'Chosen license members*'
+        }
+
+        It 'reports an Error and skips the count when the groups cache is missing' {
+            $script:CacheTimestamp = $null
+            Invoke-TenantReview
+            $script:Written.Where({ $_.checkId -eq 'GroupsCache' })[0].status | Should -Be 'Error'
+            $script:Written.Where({ $_.checkId -eq 'UserServiceUnits' }).Count | Should -Be 0
+        }
+
+        It 'reports an Error for a cache older than 36 hours and still counts' {
+            $script:CacheTimestamp = [datetimeoffset]::UtcNow.AddHours(-40)
+            Invoke-TenantReview
+            $script:Written.Where({ $_.checkId -eq 'GroupsCache' })[0].detail | Should -BeLike '*40 hours ago*'
+            $script:Written.Where({ $_.checkId -eq 'UserServiceUnits' })[0].status | Should -Be 'OK'
+        }
+
+        It 'says so when the members of a dynamic group are not cached' {
+            $script:Groups = @(New-GroupRow 'Licensed users' @('u1', 'u2', 'u3', 'u4'); New-GroupRow 'Dynamic users' @() -Dynamic)
+            Invoke-TenantReview
+            $script:Written.Where({ $_.checkId -eq 'UserServiceDynamicGroup' })[0].detail | Should -BeLike '*Dynamic users*'
+        }
+
+        It 'excludes admin accounts from the count (B3, D-019)' -Skip {
+        }
+    }
+
+    Context 'PC Service Review' {
+        It 'asks for an increase when there are more active CIs than units' {
+            $script:ServiceCis = @(New-Ci 1; New-Ci 2; New-Ci 3)
+            Invoke-TenantReview
+            $Pc = $script:Written.Where({ $_.checkId -eq 'PcServiceUnits' })[0]
+            $Pc.status | Should -Be 'Mismatch'
+            $Pc.check | Should -Be 'Contoso Ltd: active CIs = Managed PC units from 2030-04-01'
+            $Pc.action | Should -Be 'Increase Managed PC on the contract from 2 to 3.'
+        }
+
+        It 'asks for a review when there are fewer active CIs than units' {
+            $script:ServiceCis = @(New-Ci 1)
+            Invoke-TenantReview
+            $Pc = $script:Written.Where({ $_.checkId -eq 'PcServiceUnits' })[0]
+            $Pc.status | Should -Be 'Review'
+            $Pc.expected | Should -Be 1
+            $Pc.actual | Should -Be 2
+        }
+
+        It 'lists an inactive CI on the service for review' {
+            $script:ServiceCis = @(New-Ci 1; New-Ci 2; New-Ci 3 -Active $false -Serial 'SN3')
+            Invoke-TenantReview
+            $script:Written.Where({ $_.checkId -eq 'PcServiceUnits' })[0].status | Should -Be 'OK'
+            $Inactive = $script:Written.Where({ $_.checkId -eq 'PcServiceInactiveCi' })[0]
+            $Inactive.status | Should -Be 'Review'
+            $Inactive.actual | Should -Be 'PC-3 (CI 3, serial SN3)'
+        }
+    }
+
+    Context 'Devices not on contract' {
+        It 'classifies by the Spare field and finds the duplicate of a contract CI' {
+            $script:LooseCis = @(
+                New-Ci 11 -Spare '1'
+                New-Ci 12 -Spare $null
+                New-Ci 13 -Spare '0'
+                New-Ci 14 -Serial 'SN1' -Spare $null
+            )
+            Invoke-TenantReview
+            $Devices = @{}
+            foreach ($Row in $script:Written.Where({ $_.section -eq 'Devices not on contract' })) { $Devices[$Row.subject] = $Row }
+            $Devices['11'].status | Should -Be 'OK'
+            $Devices['11'].check | Should -Be 'Contoso Ltd: spare'
+            $Devices['12'].status | Should -Be 'Review'
+            $Devices['12'].check | Should -Be 'Contoso Ltd: Spare field empty'
+            $Devices['13'].status | Should -Be 'Mismatch'
+            $Devices['13'].check | Should -Be 'Contoso Ltd: active, not spare, not on contract'
+            $Devices['14'].status | Should -Be 'Review'
+            $Devices['14'].check | Should -Be 'Contoso Ltd: possible duplicate CI'
+            $Devices['14'].detail | Should -BeLike 'Same serial as PC-1 (CI 1, serial SN1)*'
+        }
+
+        It 'flags a spare whose RMM device id is stale (B1a)' -Skip {
+        }
+    }
+
+    It 'writes all findings in one batch with stable keys' {
+        Invoke-TenantReview
+        Should -Invoke Add-CIPPAzDataTableEntity -Times 1
+        $First = @($script:Written | ForEach-Object { "$($_.RowKey)" }) | Sort-Object
+        $script:Written.Clear()
+        Invoke-TenantReview
+        $Second = @($script:Written | ForEach-Object { "$($_.RowKey)" }) | Sort-Object
+        $Second | Should -Be $First
+        @($First | Select-Object -Unique).Count | Should -Be $First.Count
+    }
+
+    It 'turns a failure into an Error finding for the tenant' {
+        Mock Get-AutotaskContractServiceUnits { throw 'Autotask is unavailable' }
+        $Result = Invoke-TenantReview
+        $Failed = $script:Written.Where({ $_.checkId -eq 'TenantFailed' })[0]
+        $Failed.status | Should -Be 'Error'
+        $Failed.detail | Should -Be 'Autotask is unavailable'
+        $Result.CustomerId | Should -Be $script:TenantId
+    }
+}
+
+Describe 'Push-ContractReviewLicenses' {
+    BeforeEach {
+        $script:Written = [System.Collections.Generic.List[object]]::new()
+        $script:Licenses = [ordered]@{}
+        $script:Licenses[$script:Domain] = [System.Collections.Generic.List[object]]::new()
+        $script:CountRows = @([pscustomobject]@{ PartitionKey = $script:Domain; Timestamp = [datetimeoffset]::UtcNow.AddHours(-1) })
+        Mock Write-LogMessage {}
+        Mock Get-Tenants { [pscustomobject]@{ customerId = $script:TenantId; displayName = 'Contoso'; defaultDomainName = $script:Domain } }
+        Mock Get-CIPPDbItem { if ($CountsOnly) { $script:CountRows } else { $script:Licenses } }
+        Mock Add-CIPPAzDataTableEntity { foreach ($Row in @($Entity)) { $script:Written.Add($Row) } }
+        function Add-License {
+            param([string]$Name, [int]$Available, [int]$Total = 10)
+            $Data = @{ License = $Name; skuPartNumber = $Name; skuId = [guid]::NewGuid().ToString(); CountAvailable = "$Available"; CountUsed = "$($Total - $Available)"; TotalLicenses = "$Total"; TermInfo = @(@{ Term = 'Yearly'; TotalLicenses = $Total; NextLifecycle = '2030-06-01T00:00:00Z' }) } | ConvertTo-Json -Depth 4 -Compress
+            $script:Licenses[$script:Domain].Add([pscustomobject]@{ RowKey = "LicenseOverview-$Name"; Data = $Data })
+        }
+    }
+
+    It 'ignores free SKUs and licenses with none available' {
+        Add-License 'Free Viral' 10000 -Total 10000
+        Add-License 'Fully used' 0
+        Push-ContractReviewLicenses -Item ([pscustomobject]@{ RunId = '1'; LicenseNotes = @() })
+        $script:Written.Count | Should -Be 1
+        $script:Written[0].check | Should -Be 'No unassigned licenses'
+        $script:Written[0].status | Should -Be 'OK'
+    }
+
+    It 'flags unassigned licenses, and notes the ones matching licenseNotes as Info' {
+        Add-License 'Contoso Plan 1' 2
+        Add-License 'Extra Storage Add-on' 5
+        Push-ContractReviewLicenses -Item ([pscustomobject]@{ RunId = '1'; LicenseNotes = @([pscustomobject]@{ match = '*Storage*'; note = 'Storage is not assigned to users.' }) })
+        $Flagged = $script:Written.Where({ $_.status -eq 'Mismatch' })[0]
+        $Flagged.check | Should -Be 'Contoso Plan 1: unassigned'
+        $Flagged.expected | Should -Be 0
+        $Flagged.actual | Should -Be 2
+        $Flagged.detail | Should -Be 'Total 10, used 8. Terms: 10 x Yearly, renews 2030-06-01'
+        $Noted = $script:Written.Where({ $_.status -eq 'Info' })[0]
+        $Noted.check | Should -Be 'Extra Storage Add-on: unassigned (noted)'
+        $Noted.detail | Should -BeLike 'Storage is not assigned to users. Total 10*'
+        $script:Written.Where({ $_.status -eq 'OK' }).Count | Should -Be 0
+    }
+
+    It 'reports an Error for a tenant with no cached licenses' {
+        $script:Licenses = [ordered]@{}
+        $script:CountRows = @()
+        Push-ContractReviewLicenses -Item ([pscustomobject]@{ RunId = '1'; LicenseNotes = @() })
+        $script:Written.Count | Should -Be 1
+        $script:Written[0].checkId | Should -Be 'LicenseCache'
+        $script:Written[0].status | Should -Be 'Error'
+    }
+}
+
+Describe 'Push-ContractReviewFinish' {
+    BeforeEach {
+        $script:Written = [System.Collections.Generic.List[object]]::new()
+        Mock Write-LogMessage {}
+        Mock Get-CIPPDbItem {}
+        Mock Get-CIPPTenantLookup { @{ '00000000-0000-4000-8000-000000000002' = [pscustomobject]@{ displayName = 'Fabrikam' } } }
+        Mock Get-CIPPAzDataTableEntity {
+            [pscustomobject]@{ section = 'User Service Review'; status = 'OK'; tenantId = $script:TenantId }
+            [pscustomobject]@{ section = 'PC Service Review'; status = 'Mismatch'; tenantId = $script:TenantId }
+            [pscustomobject]@{ section = 'License Review'; status = 'OK'; tenantId = $script:TenantId }
+        }
+        Mock Add-CIPPAzDataTableEntity { foreach ($Row in @($Entity)) { $script:Written.Add($Row) } }
+    }
+
+    It 'adds an Error for a tenant that wrote no findings and marks the run complete with counts' {
+        Push-ContractReviewFinish -Item ([pscustomobject]@{ Parameters = [pscustomobject]@{ RunId = '7'; CustomerIds = @($script:TenantId, '00000000-0000-4000-8000-000000000002') } })
+        $Missing = $script:Written.Where({ $_.checkId -eq 'TenantFailed' })[0]
+        $Missing.scope | Should -Be 'Fabrikam'
+        $Run = $script:Written.Where({ $_.PartitionKey -eq 'run' })[0]
+        $Run.state | Should -Be 'Complete'
+        $Run.countOK | Should -Be 2
+        $Run.countMismatch | Should -Be 1
+        $Run.countError | Should -Be 1
+    }
+}
+
+Describe 'Contract Review endpoints' {
+    BeforeEach {
+        Mock Write-LogMessage {}
+        $script:Written = [System.Collections.Generic.List[object]]::new()
+        Mock Add-CIPPAzDataTableEntity { foreach ($Row in @($Entity)) { $script:Written.Add($Row) } }
+    }
+
+    It 'refuses a malformed compare date' {
+        $Response = Invoke-ExecContractReviewRun -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Body = [pscustomobject]@{ compareDate = '2030-13-01' } })
+        $Response.StatusCode | Should -Be 400
+    }
+
+    It 'queues one item per linked tenant with an enabled link, plus the license review' {
+        Mock Get-CIPPAzDataTableEntity {
+            switch ($Context) {
+                'ContractReviewRuns' { }
+                'Extensionsconfig' { [pscustomobject]@{ config = '{"ContractReview":{"sopUrl":"https://docs.example/sop","ciCategoryIds":"7, 8","licenseNotes":[{"match":"*Storage*","note":"Not per user."}]}}' } }
+                'ContractReviewLinks' {
+                    [pscustomobject]@{ PartitionKey = 'tenant-a'; RowKey = '1'; enabled = $true }
+                    [pscustomobject]@{ PartitionKey = 'tenant-a'; RowKey = '2'; enabled = $false }
+                    [pscustomobject]@{ PartitionKey = 'tenant-b'; RowKey = '3'; enabled = $false }
+                }
+            }
+        }
+        Mock Start-CIPPOrchestrator { $script:Queued = $InputObject }
+        $Response = Invoke-ExecContractReviewRun -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Body = [pscustomobject]@{ compareDate = '2030-04-01' } })
+        $Response.StatusCode | Should -Be 202
+        $Response.Body.runId | Should -Match '^\d{19}$'
+        $Tenants = @($script:Queued.Batch).Where({ $_.FunctionName -eq 'ContractReviewTenant' })
+        $Tenants.Count | Should -Be 1
+        $Tenants[0].CustomerId | Should -Be 'tenant-a'
+        $Tenants[0].CompareDate | Should -Be '2030-04-01'
+        $Tenants[0].CategoryIds | Should -Be @(7, 8)
+        @($script:Queued.Batch).Where({ $_.FunctionName -eq 'ContractReviewLicenses' })[0].LicenseNotes[0].match | Should -Be '*Storage*'
+        $script:Queued.PostExecution.FunctionName | Should -Be 'ContractReviewFinish'
+        $script:Written[0].state | Should -Be 'Running'
+        $script:Written[0].sopUrl | Should -Be 'https://docs.example/sop'
+    }
+
+    It 'refuses to start while another run is still going' {
+        Mock Get-CIPPAzDataTableEntity { if ($Context -eq 'ContractReviewRuns') { [pscustomobject]@{ RowKey = '1'; startedBy = 'someone' } } }
+        Mock Start-CIPPOrchestrator {}
+        $Response = Invoke-ExecContractReviewRun -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Body = [pscustomobject]@{} })
+        $Response.StatusCode | Should -Be 409
+        Should -Invoke Start-CIPPOrchestrator -Times 0
+    }
+
+    It 'refuses a malformed run id and answers 404 for an unknown run' {
+        (Invoke-ListContractReviewFindings -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Query = [pscustomobject]@{ runId = 'abc' } })).StatusCode | Should -Be 400
+        Mock Get-CIPPAzDataTableEntity {}
+        (Invoke-ListContractReviewFindings -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Query = [pscustomobject]@{ runId = '0000000000000000001' } })).StatusCode | Should -Be 404
+    }
+
+    It 'saves a link with names read from Autotask, not from the request' {
+        Mock Get-Tenants { [pscustomobject]@{ customerId = $script:TenantId; displayName = 'Contoso'; defaultDomainName = $script:Domain } }
+        Mock Get-AzureBillingAutotaskNames { [pscustomobject]@{ companyName = 'Contoso Ltd'; contractName = 'Contoso Managed Services' } }
+        Mock Get-AutotaskServices { [pscustomobject]@{ id = 201 }; [pscustomobject]@{ id = 301 } }
+        $Body = [pscustomobject]@{ tenantFilter = $script:Domain; companyId = 1001; contractId = 5001; companyName = 'Typed name'; userServiceIds = @(201); pcServiceIds = @(301) }
+        $Response = Invoke-ExecSetContractReviewLink -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Body = $Body })
+        $Response.StatusCode | Should -Be 200
+        $script:Written[0].PartitionKey | Should -Be $script:TenantId
+        $script:Written[0].RowKey | Should -Be '1001'
+        $script:Written[0].companyName | Should -Be 'Contoso Ltd'
+        $script:Written[0].userSkuIds | Should -Be "[`"$($script:Bp)`"]"
+    }
+
+    It 'refuses a link without a company, or with an unknown service' {
+        (Invoke-ExecSetContractReviewLink -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Body = [pscustomobject]@{ tenantFilter = $script:Domain; contractId = 5001; userServiceIds = @(201) } })).StatusCode | Should -Be 400
+        Mock Get-Tenants { [pscustomobject]@{ customerId = $script:TenantId; displayName = 'Contoso'; defaultDomainName = $script:Domain } }
+        Mock Get-AzureBillingAutotaskNames { [pscustomobject]@{ companyName = 'Contoso Ltd'; contractName = 'Contoso Managed Services' } }
+        Mock Get-AutotaskServices { [pscustomobject]@{ id = 201 } }
+        $Response = Invoke-ExecSetContractReviewLink -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Body = [pscustomobject]@{ tenantFilter = $script:Domain; companyId = 1001; contractId = 5001; userServiceIds = @(201, 999) } })
+        $Response.StatusCode | Should -Be 400
+        $script:Written.Count | Should -Be 0
+    }
+
+    It 'answers 404 when removing a link that does not exist' {
+        Mock Get-Tenants { [pscustomobject]@{ customerId = $script:TenantId; displayName = 'Contoso' } }
+        Mock Get-CIPPAzDataTableEntity {}
+        Mock Remove-AzDataTableEntity {}
+        (Invoke-ExecRemoveContractReviewLink -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Body = [pscustomobject]@{ tenantFilter = $script:Domain; companyId = 1001 } })).StatusCode | Should -Be 404
+        Should -Invoke Remove-AzDataTableEntity -Times 0
+    }
+}
+
+Describe 'Get-AutotaskContractServiceUnits' {
+    It 'filters by contract, services and date range, and returns UTC dates' {
+        Mock Get-AutotaskToken {}
+        Mock Get-AutotaskAPIResource { $script:Query = $SearchQuery; [pscustomobject]@{ id = 1; contractID = 5001; serviceID = 201; startDate = '2030-03-07T00:00:00Z'; endDate = '2030-03-31T00:00:00Z'; units = 4 } }
+        $Rows = @(Get-AutotaskContractServiceUnits -ContractId 5001 -ServiceIds 201, 202 -From ([datetime]'2030-03-10') -To ([datetime]'2030-04-01'))
+        $Rows[0].startDate | Should -Be ([datetime]'2030-03-07')
+        $Rows[0].endDate | Should -Be ([datetime]'2030-03-31')
+        $Filter = ($script:Query | ConvertFrom-Json).filter
+        ($Filter | Where-Object field -EQ 'serviceID').value | Should -Be @(201, 202)
+        ($Filter | Where-Object field -EQ 'endDate').value | Should -Be '2030-03-10'
+        ($Filter | Where-Object field -EQ 'startDate').value | Should -Be '2030-04-01'
+    }
+}
