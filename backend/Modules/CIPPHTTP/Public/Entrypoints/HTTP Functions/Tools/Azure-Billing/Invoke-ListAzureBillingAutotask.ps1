@@ -5,7 +5,7 @@ function Invoke-ListAzureBillingAutotask {
     .ROLE
         CIPP.Extension.Read
     .DESCRIPTION
-        Lists the Autotask records Azure Billing links to: active customer companies, a company's active recurring contracts, or the billing codes Azure charges can use.
+        Lists the Autotask records Azure Billing and Contract Review link to: active customer companies, a company's active recurring contracts, the billing codes Azure charges can use, or active services.
     #>
     [CmdletBinding()]
     param($Request, $TriggerMetadata)
@@ -25,7 +25,8 @@ function Invoke-ListAzureBillingAutotask {
             'companies' { @(Get-AutotaskCompanies) | ForEach-Object { [pscustomobject]@{ id = $_.id; name = $_.companyName } } }
             'contracts' { @(Get-AutotaskCompanyContracts -CompanyId $CompanyId) | ForEach-Object { [pscustomobject]@{ id = $_.id; name = $_.contractName ?? $_.name } } }
             'billingcodes' { @(Get-AutotaskBillingCodes) | ForEach-Object { [pscustomobject]@{ id = $_.id; name = $_.name } } }
-            default { throw [System.ArgumentException]::new('type must be companies, contracts or billingcodes.') }
+            'services' { foreach ($Service in Get-AutotaskServices) { [pscustomobject]@{ id = $Service.id; name = $Service.name } } }
+            default { throw [System.ArgumentException]::new('type must be companies, contracts, billingcodes or services.') }
         }
         $Rows = @($Rows)
         if ($Rows.Count -eq 1 -and ($null -eq $Rows[0].id -or $Rows[0].id -eq -1) -and "$($Rows[0].name)" -like 'Could not get*') {
