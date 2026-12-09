@@ -13,11 +13,9 @@ function Get-AutotaskServices {
     )
 
     Get-AutotaskToken
-    $Filter = if ($Ids) {
-        @(@{ op = 'in'; field = 'id'; value = @($Ids) })
-    } else {
-        @(@{ op = 'eq'; field = 'isActive'; value = $true })
-    }
+    $Filter = @(
+        if ($Ids) { @{ op = 'in'; field = 'id'; value = @($Ids) } } else { @{ op = 'eq'; field = 'isActive'; value = $true } }
+    )
     $Query = @{ filter = $Filter } | ConvertTo-Json -Depth 5 -Compress
     @(Get-AutotaskAPIResource -Resource Services -SearchQuery $Query -ErrorAction Stop).Where({ $null -ne $_ })
 }

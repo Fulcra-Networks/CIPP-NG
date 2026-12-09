@@ -459,3 +459,29 @@ Describe 'Get-AutotaskContractServiceUnits' {
         ($Filter | Where-Object field -EQ 'startDate').value | Should -Be '2030-04-01'
     }
 }
+
+Describe 'Autotask query shapes' {
+    BeforeEach {
+        Mock Get-AutotaskToken {}
+        Mock Get-AutotaskAPIResource { $script:Query = $SearchQuery }
+    }
+
+    It 'sends the filter as an array, also with a single condition' {
+        $null = Get-AutotaskServices
+        ($script:Query | ConvertFrom-Json -NoEnumerate).filter.GetType().IsArray | Should -BeTrue
+        $null = Get-AutotaskServices -Ids 201
+        $Filter = @(($script:Query | ConvertFrom-Json).filter)
+        $Filter[0].op | Should -Be 'in'
+        $script:Query | Should -BeLike '*"value":`[201`]*'
+        $null = Get-AutotaskConfigurationItems -CompanyId 1001
+        $script:Query | Should -BeLike '{"filter":`[*'
+    }
+
+    It 'asks for active items without a contract service, limited to the categories given' {
+        $null = Get-AutotaskConfigurationItems -CompanyId 1001 -NoContract -CategoryIds 7
+        $Filter = @(($script:Query | ConvertFrom-Json).filter)
+        ($Filter | Where-Object field -EQ 'contractServiceID').op | Should -Be 'notExist'
+        ($Filter | Where-Object field -EQ 'isActive').value | Should -BeTrue
+        @(($Filter | Where-Object field -EQ 'configurationItemCategoryID').value) | Should -Be @(7)
+    }
+}
