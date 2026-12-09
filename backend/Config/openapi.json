@@ -166,6 +166,9 @@
       "name": "Tools > Breach-Lookup"
     },
     {
+      "name": "Tools > Contract-Review"
+    },
+    {
       "name": "Tools > Custom-Scripts"
     },
     {
@@ -21379,6 +21382,67 @@
         "x-cipp-any-tenant": true
       }
     },
+    "/api/ExecContractReviewRun": {
+      "post": {
+        "summary": "ExecContractReviewRun",
+        "operationId": "ExecContractReviewRun",
+        "tags": [
+          "Tools > Contract-Review"
+        ],
+        "description": "Starts a Contract Review run in the background: Autotask contract units and configuration items against each linked tenant's licensed users, plus unassigned licenses in every tenant. Returns the run id; ListContractReviewRuns shows when it is complete.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "compareDate": {
+                    "type": "string",
+                    "description": "Compare the contract units in effect on this date, yyyy-MM-dd. Default: the 1st of next month."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "Not described statically: this endpoint returns the upstream response as-is, so its fields are determined by the upstream API rather than by CIPP. Call the endpoint to see the actual shape, or add a response schema in backend/Config/openapi-overrides."
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Accepted - work was queued and runs asynchronously"
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          },
+          "409": {
+            "description": "Conflict - the resource already exists or is in a conflicting state"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "CIPP.Extension.ReadWrite",
+        "x-cipp-any-tenant": true
+      }
+    },
     "/api/ExecConvertMailbox": {
       "post": {
         "summary": "ExecConvertMailbox",
@@ -37668,6 +37732,68 @@
         "x-cipp-role": "Security.Alert.ReadWrite"
       }
     },
+    "/api/ExecRemoveContractReviewLink": {
+      "post": {
+        "summary": "ExecRemoveContractReviewLink",
+        "operationId": "ExecRemoveContractReviewLink",
+        "tags": [
+          "Tools > Contract-Review"
+        ],
+        "description": "Removes a tenant's Contract Review link to one Autotask company. The tenant's other company links stay.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "companyId": {
+                    "type": "integer",
+                    "description": "Autotask company id of the link to remove."
+                  },
+                  "tenantFilter": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "tenantFilter"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandardResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          },
+          "404": {
+            "description": "Not found"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "CIPP.Extension.ReadWrite"
+      }
+    },
     "/api/ExecRemoveEnrollmentProfile": {
       "post": {
         "summary": "ExecRemoveEnrollmentProfile",
@@ -42534,6 +42660,97 @@
           }
         ],
         "x-cipp-role": "Identity.DirSync.ReadWrite"
+      }
+    },
+    "/api/ExecSetContractReviewLink": {
+      "post": {
+        "summary": "ExecSetContractReviewLink",
+        "operationId": "ExecSetContractReviewLink",
+        "tags": [
+          "Tools > Contract-Review"
+        ],
+        "description": "Links a tenant to an Autotask company for Contract Review: the company's recurring contract, the services that bill users and PCs, and the Microsoft licenses that count as a billed user. Replaces the tenant's existing link to the same company. A tenant can be linked to several companies.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "adminAccounts": {
+                    "type": "string",
+                    "description": "Accounts that hold a directly assigned user license on purpose, such as your admin account."
+                  },
+                  "companyId": {
+                    "type": "integer",
+                    "description": "Autotask company id."
+                  },
+                  "contractId": {
+                    "type": "integer",
+                    "description": "Autotask contract id: one of the company's active recurring contracts."
+                  },
+                  "enabled": {
+                    "type": "boolean",
+                    "description": "Review this company. Default true."
+                  },
+                  "ncentralCustomerId": {
+                    "type": "string",
+                    "description": "N-central customer id, for the RMM device checks."
+                  },
+                  "pcServiceIds": {
+                    "type": "string",
+                    "description": "Autotask service ids that bill per PC."
+                  },
+                  "sharedAccounts": {
+                    "type": "string",
+                    "description": "Shared accounts that are billed on purpose."
+                  },
+                  "tenantFilter": {
+                    "type": "string"
+                  },
+                  "userServiceIds": {
+                    "type": "string",
+                    "description": "Autotask service ids that bill per user."
+                  },
+                  "userSkuIds": {
+                    "type": "string",
+                    "description": "Microsoft skuIds whose group members are billed users. Default: Microsoft 365 Business Premium."
+                  }
+                },
+                "required": [
+                  "tenantFilter"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandardResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "CIPP.Extension.ReadWrite"
       }
     },
     "/api/ExecSetDefaultMFAMethod": {
@@ -52231,7 +52448,7 @@
         "tags": [
           "Tools > Azure-Billing"
         ],
-        "description": "Lists the Autotask records Azure Billing links to: active customer companies, a company's active recurring contracts, or the billing codes Azure charges can use.",
+        "description": "Lists the Autotask records Azure Billing and Contract Review link to: active customer companies, a company's active recurring contracts, the billing codes Azure charges can use, or active services.",
         "parameters": [
           {
             "name": "companyId",
@@ -55577,6 +55794,242 @@
           }
         ],
         "x-cipp-role": "CIPP.SuperAdmin.Read",
+        "x-cipp-any-tenant": true
+      }
+    },
+    "/api/ListContractReviewFindings": {
+      "get": {
+        "summary": "ListContractReviewFindings",
+        "operationId": "ListContractReviewFindings",
+        "tags": [
+          "Tools > Contract-Review"
+        ],
+        "description": "Lists one Contract Review run's findings by section: what was checked, its status (OK, Mismatch, Review, Info, Error), the expected and actual values, and the action to take.",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "query",
+            "description": "The run id, from ListContractReviewRuns.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "description": "Not described statically: this endpoint returns the upstream response as-is, so its fields are determined by the upstream API rather than by CIPP. Call the endpoint to see the actual shape, or add a response schema in backend/Config/openapi-overrides."
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          },
+          "404": {
+            "description": "Not found"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "CIPP.Extension.Read",
+        "x-cipp-any-tenant": true
+      }
+    },
+    "/api/ListContractReviewLinks": {
+      "get": {
+        "summary": "ListContractReviewLinks",
+        "operationId": "ListContractReviewLinks",
+        "tags": [
+          "Tools > Contract-Review"
+        ],
+        "description": "Lists every tenant with its Contract Review links to Autotask (company, contract, user and PC services, user licenses) and its link status: Linked, Disabled or Not linked.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "description": "Derived from the fields written into the storage table it reads, and the columns the CIPP UI renders. Fields taken from the storage writers may be omitted by this endpoint, and the response may carry computed fields not listed here.",
+                    "properties": {
+                      "adminAccounts": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "autotaskCompanies": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "companyName": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "contractId": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "contractName": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "contracts": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "enabled": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "ETag": {
+                        "type": "string",
+                        "x-cipp-field-source": "storage"
+                      },
+                      "linkStatus": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "ncentralCustomerId": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "PartitionKey": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "pcServiceIds": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "pcServices": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "RowKey": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "sharedAccounts": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "tenant": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "Timestamp": {
+                        "type": "string",
+                        "x-cipp-field-source": "storage"
+                      },
+                      "updatedAt": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "updatedBy": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "userServiceIds": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "userServices": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "userSkuIds": {
+                        "x-cipp-field-source": "storage"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "CIPP.Extension.Read",
+        "x-cipp-any-tenant": true
+      }
+    },
+    "/api/ListContractReviewRuns": {
+      "get": {
+        "summary": "ListContractReviewRuns",
+        "operationId": "ListContractReviewRuns",
+        "tags": [
+          "Tools > Contract-Review"
+        ],
+        "description": "Lists Contract Review runs, newest first: state, the date contract units were compared as of, who started it, and how many findings it has per status.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "description": "Derived from the columns the CIPP UI renders. The response may carry more; these are the ones known to exist.",
+                    "properties": {
+                      "error": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "info": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "linkedTenants": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "mismatch": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "ok": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "review": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "started": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "startedBy": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "state": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "unitsComparedAsOf": {
+                        "x-cipp-field-source": "frontend"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "CIPP.Extension.Read",
         "x-cipp-any-tenant": true
       }
     },
