@@ -33,7 +33,8 @@ function Invoke-ExecContractReviewRun {
 
         $Table = Get-CIPPTable -TableName Extensionsconfig
         $ConfigRow = Get-CIPPAzDataTableEntity @Table -Filter "PartitionKey eq 'CippExtensions' and RowKey eq 'Config'"
-        $Settings = if ($ConfigRow.config) { ($ConfigRow.config | ConvertFrom-Json -Depth 10).ContractReview }
+        $Config = if ($ConfigRow.config) { $ConfigRow.config | ConvertFrom-Json -Depth 10 }
+        $Settings = $Config.ContractReview
         $LinkTable = Get-CIPPTable -TableName 'ContractReviewLinks'
         $CustomerIds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         foreach ($Link in @(Get-CIPPAzDataTableEntity @LinkTable -Property PartitionKey, RowKey, enabled)) {
@@ -59,6 +60,14 @@ function Invoke-ExecContractReviewRun {
         }
 
         $CategoryIds = @(foreach ($Id in @("$($Settings.ciCategoryIds)" -split '[,\s]+')) { if ($Id -as [long]) { [long]$Id } })
+        # N-central device classes counted as workstations: a list, or one comma-separated string.
+        $DeviceClasses = @(foreach ($Value in @($Settings.ncentralDeviceClasses)) { foreach ($Class in "$Value" -split ',') { if ($Class.Trim()) { $Class.Trim() } } })
+        if (-not $DeviceClasses.Count) { $DeviceClasses = @('Workstations - Windows', 'Laptop - Windows') }
+        $Ncentral = [pscustomobject]@{
+            Enabled       = $Config.NCentral.Enabled -eq $true
+            ApiHost       = "$($Config.NCentral.ApiHost)"
+            DeviceClasses = $DeviceClasses
+        }
         $Batch = @(
             foreach ($CustomerId in $CustomerIds) {
                 [pscustomobject]@{
@@ -68,6 +77,7 @@ function Invoke-ExecContractReviewRun {
                     CompareDate  = $CompareLabel
                     Today        = $TodayLabel
                     CategoryIds  = $CategoryIds
+                    Ncentral     = $Ncentral
                 }
             }
             [pscustomobject]@{

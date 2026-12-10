@@ -4,7 +4,7 @@ function Push-ContractReviewTenant {
         Contract Review for one tenant: User Service Review, PC Service Review and Devices not on contract.
     .DESCRIPTION
         Reviews every enabled Autotask company linked to the tenant together, so companies sharing a tenant are
-        compared against one set of licensed users. Contract units are read as of the run's compare date, with the
+        compared against one set of licensed users and one set of N-central workstations. Contract units are read as of the run's compare date, with the
         units in effect today shown when they differ. Writes the tenant's findings in one batch; a failure becomes an
         Error finding for the tenant.
     .FUNCTIONALITY
@@ -43,6 +43,7 @@ function Push-ContractReviewTenant {
                 UserServiceIds = @(foreach ($Id in @(if ($Link.userServiceIds) { ConvertFrom-Json -InputObject $Link.userServiceIds })) { [long]$Id })
                 PcServiceIds   = @(foreach ($Id in @(if ($Link.pcServiceIds) { ConvertFrom-Json -InputObject $Link.pcServiceIds })) { [long]$Id })
                 UserSkuIds     = if ($SkuIds.Count) { $SkuIds } else { @($DefaultSkuId) }
+                NcentralId     = "$($Link.ncentralCustomerId)".Trim()
             }
         }
         $Companies = @($Companies | Sort-Object CompanyName)
@@ -214,7 +215,69 @@ function Push-ContractReviewTenant {
                 }
             }
 
-            # Devices not on contract. B1a adds the RMM device ids here for the stale-ID and comparison checks.
+            # PC Service Review: the N-central workstations of the linked customers against the active CIs on the PC services.
+            # Companies sharing a tenant usually share one N-central customer, so each customer is read once.
+            $NcentralIds = [System.Collections.Generic.List[string]]::new()
+            foreach ($Company in $Companies) { if ($Company.NcentralId -and -not $NcentralIds.Contains($Company.NcentralId)) { $NcentralIds.Add($Company.NcentralId) } }
+            # Ids of the N-central workstations, or $null when N-central was not read: then no N-central evidence is shown.
+            $NcDeviceIds = $null
+            if ($NcentralIds.Count) {
+                $NcCommon = @{
+                    RunId = $RunId; Section = $PcSection; Scope = $Scope; TenantId = $CustomerId; Subject = $CustomerId
+                    CompanyId = if ($Companies.Count -eq 1) { "$($Companies[0].CompanyId)" } else { '' }
+                    CheckId = 'NcentralWorkstations'; Check = 'N-central workstations = active CIs on PC services'
+                }
+                if ($Item.Ncentral.Enabled -ne $true) {
+                    $Findings.Add((New-ContractReviewFinding @NcCommon -Status Info `
+                                -Detail 'This tenant is linked to an N-central customer, but the N-central integration is off, so N-central was not compared.' `
+                                -Action 'Turn on N-central under Settings > Integrations, or remove the N-central customer from the Contract Review link.'))
+                } else {
+                    try {
+                        $Classes = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+                        foreach ($Class in @($Item.Ncentral.DeviceClasses)) { if ("$Class") { [void]$Classes.Add("$Class") } }
+                        if (-not $Classes.Count) { foreach ($Class in 'Workstations - Windows', 'Laptop - Windows') { [void]$Classes.Add($Class) } }
+                        $NcIds = [System.Collections.Generic.HashSet[string]]::new()
+                        $NcDevices = [System.Collections.Generic.List[object]]::new()
+                        foreach ($Id in $NcentralIds) {
+                            $OrgUnitId = $Id -as [long]
+                            if (-not ($OrgUnitId -gt 0)) { throw "'$Id' on the Contract Review link is not an N-central customer id." }
+                            foreach ($Device in @(Get-NcentralDevices -Configuration $Item.Ncentral -OrgUnitId $OrgUnitId)) {
+                                if ($null -eq $Device -or -not $Classes.Contains("$($Device.deviceClass)")) { continue }
+                                if ($NcIds.Add("$($Device.deviceId)")) { $NcDevices.Add($Device) }
+                            }
+                        }
+                        $CiNcIds = [System.Collections.Generic.HashSet[string]]::new()
+                        $NotInNc = [System.Collections.Generic.List[string]]::new()
+                        $ActiveCount = 0
+                        foreach ($Ci in $ServiceCis) {
+                            if (-not $Ci.isActive) { continue }
+                            $ActiveCount++
+                            $NcId = $null
+                            foreach ($Udf in @($Ci.userDefinedFields)) { if ($Udf.name -eq 'N-central Device ID') { $NcId = "$($Udf.value)".Trim(); break } }
+                            if ($NcId) { [void]$CiNcIds.Add($NcId) }
+                            if (-not $NcId -or -not $NcIds.Contains($NcId)) { $NotInNc.Add("$($Ci.referenceTitle)") }
+                        }
+                        $NotOnContract = @(foreach ($Device in $NcDevices) { if (-not $CiNcIds.Contains("$($Device.deviceId)")) { "$($Device.longName)" } })
+                        $Detail = @(
+                            if ($NotOnContract.Count) { "In N-central but not an active CI on contract: $($NotOnContract -join ', ')." }
+                            if ($NotInNc.Count) { "Active CI on contract but not in N-central (by N-central Device ID): $($NotInNc -join ', ')." }
+                        ) -join ' '
+                        if ($NcDevices.Count -eq $ActiveCount -and -not $Detail) {
+                            $Findings.Add((New-ContractReviewFinding @NcCommon -Status OK -Expected $ActiveCount -Actual $NcDevices.Count))
+                        } else {
+                            $Findings.Add((New-ContractReviewFinding @NcCommon -Status Review -Expected $ActiveCount -Actual $NcDevices.Count -Detail $Detail `
+                                        -Action 'Check each device listed. N-central is supporting evidence here; contract units follow the CIs.'))
+                        }
+                        $NcDeviceIds = $NcIds
+                    } catch {
+                        $NcError = Get-CippException -Exception $_
+                        $Findings.Add((New-ContractReviewFinding @NcCommon -Status Error -Detail "N-central could not be read: $($NcError.NormalizedError)" `
+                                    -Action 'Test the connection under Settings > Integrations > N-able N-central, then run the review again.'))
+                    }
+                }
+            }
+
+            # Devices not on contract
             $CisBySerial = @{}
             foreach ($Ci in $ServiceCis) {
                 if (-not $Ci.serialNumber) { continue }
@@ -225,12 +288,17 @@ function Push-ContractReviewTenant {
             foreach ($Company in $Companies) {
                 foreach ($Ci in @(Get-AutotaskConfigurationItems -CompanyId $Company.CompanyId -NoContract -CategoryIds $CategoryIds)) {
                     $Spare = $null
-                    foreach ($Udf in @($Ci.userDefinedFields)) { if ($Udf.name -eq 'Spare') { $Spare = $Udf.value; break } }
+                    $NcId = $null
+                    foreach ($Udf in @($Ci.userDefinedFields)) {
+                        if ($Udf.name -eq 'Spare') { $Spare = $Udf.value } elseif ($Udf.name -eq 'N-central Device ID') { $NcId = "$($Udf.value)".Trim() }
+                    }
                     $Twin = $null
                     if ($Ci.serialNumber -and $CisBySerial.ContainsKey("$($Ci.serialNumber)")) {
                         foreach ($Candidate in $CisBySerial["$($Ci.serialNumber)"]) { if ("$($Candidate.id)" -ne "$($Ci.id)") { $Twin = $Candidate; break } }
                     }
                     $SpareText = if ($null -eq $Spare -or "$Spare" -eq '') { 'empty' } elseif ("$Spare" -eq '1') { 'Yes' } else { 'No' }
+                    $InNc = $null -ne $NcDeviceIds -and $NcId -and $NcDeviceIds.Contains($NcId)
+                    $Evidence = if ($null -ne $NcDeviceIds) { "Spare=$SpareText; in N-central: $(if ($InNc) { 'yes' } else { 'no' })." } else { "Spare=$SpareText." }
                     $Common = @{
                         RunId = $RunId; Section = $DeviceSection; Scope = $Scope; TenantId = $CustomerId; CompanyId = "$($Company.CompanyId)"
                         Subject = "$($Ci.id)"; CheckId = 'DeviceNotOnContract'
@@ -240,13 +308,16 @@ function Push-ContractReviewTenant {
                         $Findings.Add((New-ContractReviewFinding @Common -Check "$($Company.CompanyName): possible duplicate CI" -Status Review `
                                     -Detail "Same serial as $($Twin.referenceTitle) (CI $($Twin.id), serial $($Twin.serialNumber)), which is on the contract (active: $([bool]$Twin.isActive)). This is a typical duplicate from an RMM import." `
                                     -Action 'Keep one CI: move the contract service and contact to the CI that your RMM tool updates, then deactivate the other.'))
+                    } elseif ($SpareText -eq 'Yes' -and $null -ne $NcDeviceIds -and $NcId -and -not $InNc) {
+                        $Findings.Add((New-ContractReviewFinding @Common -Check "$($Company.CompanyName): spare with stale N-central ID" -Status Review -Detail $Evidence `
+                                    -Action 'Remove the N-central Device ID from the CI.'))
                     } elseif ($SpareText -eq 'Yes') {
-                        $Findings.Add((New-ContractReviewFinding @Common -Check "$($Company.CompanyName): spare" -Status OK -Detail 'Spare=Yes.'))
+                        $Findings.Add((New-ContractReviewFinding @Common -Check "$($Company.CompanyName): spare" -Status OK -Detail $Evidence))
                     } elseif ($SpareText -eq 'empty') {
-                        $Findings.Add((New-ContractReviewFinding @Common -Check "$($Company.CompanyName): Spare field empty" -Status Review -Detail 'Spare=empty.' `
+                        $Findings.Add((New-ContractReviewFinding @Common -Check "$($Company.CompanyName): Spare field empty" -Status Review -Detail $Evidence `
                                     -Action 'Set Spare. If the PC is assigned to a person and reports in your RMM tool, add it to the contract.'))
                     } else {
-                        $Findings.Add((New-ContractReviewFinding @Common -Check "$($Company.CompanyName): active, not spare, not on contract" -Status Mismatch -Detail 'Spare=No.' `
+                        $Findings.Add((New-ContractReviewFinding @Common -Check "$($Company.CompanyName): active, not spare, not on contract" -Status Mismatch -Detail $Evidence `
                                     -Action 'If the PC is assigned to a person and reports in your RMM tool, add it to the contract. Otherwise review the CI history.'))
                     }
                 }

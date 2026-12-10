@@ -1,5 +1,6 @@
 # Pester tests for Contract Review: units by date, the tenant checks (User Service, PC Service, Devices not on
-# contract), the License Review, the run's post-execution and the endpoints' guards. All data is made up.
+# contract, with the N-central comparison), the License Review, the run's post-execution and the endpoints' guards.
+# All data is made up.
 
 BeforeAll {
     $BackendRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSCommandPath))
@@ -20,6 +21,8 @@ BeforeAll {
     function Get-AutotaskToken { param($Configuration) }
     function Get-AutotaskAPIResource { [CmdletBinding()] param($Resource, $SearchQuery) }
     function Get-AzureBillingAutotaskNames { param($CompanyId, $ContractId) }
+    function Get-NcentralDevices { param($Configuration, $OrgUnitId) }
+    function Get-NcentralCustomers { param($Configuration) }
     function Start-CIPPOrchestrator { param($InputObject) }
     function ConvertTo-CIPPODataFilterValue { param($Value, $Type) "$Value".Replace("'", "''") }
     function Write-LogMessage { param($API, $tenant, $message, $sev, $LogData, $headers) }
@@ -41,17 +44,18 @@ BeforeAll {
     $script:Bp = 'cbdc14ab-d96c-4c30-b9f4-6ada7cdc1d46'
 
     function New-Link {
-        param([long]$CompanyId = 1001, [string]$Name = 'Contoso Ltd', [long]$ContractId = 5001, [long[]]$User = @(201), [long[]]$Pc = @(301), [string[]]$Skus = @(), $Enabled = $true)
+        param([long]$CompanyId = 1001, [string]$Name = 'Contoso Ltd', [long]$ContractId = 5001, [long[]]$User = @(201), [long[]]$Pc = @(301), [string[]]$Skus = @(), $Enabled = $true, [string]$NcentralId = '')
         [pscustomobject]@{
-            PartitionKey   = $script:TenantId
-            RowKey         = "$CompanyId"
-            companyName    = $Name
-            contractId     = $ContractId
-            contractName   = "$Name Managed Services"
-            userServiceIds = ConvertTo-Json -InputObject @($User) -Compress
-            pcServiceIds   = ConvertTo-Json -InputObject @($Pc) -Compress
-            userSkuIds     = ConvertTo-Json -InputObject @($Skus) -Compress
-            enabled        = $Enabled
+            PartitionKey       = $script:TenantId
+            RowKey             = "$CompanyId"
+            companyName        = $Name
+            contractId         = $ContractId
+            contractName       = "$Name Managed Services"
+            userServiceIds     = ConvertTo-Json -InputObject @($User) -Compress
+            pcServiceIds       = ConvertTo-Json -InputObject @($Pc) -Compress
+            userSkuIds         = ConvertTo-Json -InputObject @($Skus) -Compress
+            ncentralCustomerId = $NcentralId
+            enabled            = $Enabled
         }
     }
     function New-UnitRow {
@@ -70,18 +74,24 @@ BeforeAll {
         [pscustomobject]@{ PartitionKey = $script:Domain; RowKey = "Groups-$($Group.id)"; Data = ($Group | ConvertTo-Json -Depth 5 -Compress) }
     }
     function New-Ci {
-        param([long]$Id, [long]$ServiceId = 301, [bool]$Active = $true, [string]$Serial = '', $Spare)
+        param([long]$Id, [long]$ServiceId = 301, [bool]$Active = $true, [string]$Serial = '', $Spare, [string]$NcId)
         [pscustomobject]@{
             id                = $Id
             referenceTitle    = "PC-$Id"
             serviceID         = $ServiceId
             isActive          = $Active
             serialNumber      = $Serial
-            userDefinedFields = @([pscustomobject]@{ name = 'Spare'; value = $Spare })
+            userDefinedFields = @([pscustomobject]@{ name = 'Spare'; value = $Spare }; [pscustomobject]@{ name = 'N-central Device ID'; value = $NcId })
         }
     }
+    function New-NcDevice {
+        param([long]$Id, [string]$Class = 'Workstations - Windows')
+        [pscustomobject]@{ deviceId = $Id; longName = "NC-$Id"; deviceClass = $Class }
+    }
     function Invoke-TenantReview {
-        Push-ContractReviewTenant -Item ([pscustomobject]@{ RunId = '0000000000000000001'; CustomerId = $script:TenantId; CompareDate = '2030-04-01'; Today = '2030-03-10'; CategoryIds = @() })
+        param([bool]$NcentralEnabled = $true)
+        $Ncentral = [pscustomobject]@{ Enabled = $NcentralEnabled; ApiHost = 'rmm.example.com'; DeviceClasses = @('Workstations - Windows', 'Laptop - Windows') }
+        Push-ContractReviewTenant -Item ([pscustomobject]@{ RunId = '0000000000000000001'; CustomerId = $script:TenantId; CompareDate = '2030-04-01'; Today = '2030-03-10'; CategoryIds = @(); Ncentral = $Ncentral })
     }
 }
 
@@ -94,7 +104,9 @@ Describe 'Push-ContractReviewTenant' {
         $script:CacheTimestamp = [datetimeoffset]::UtcNow.AddHours(-2)
         $script:ServiceCis = @(New-Ci 1 -Serial 'SN1'; New-Ci 2 -Serial 'SN2')
         $script:LooseCis = @()
+        $script:NcDevices = @()
         Mock Write-LogMessage {}
+        Mock Get-NcentralDevices { $script:NcDevices }
         Mock Get-Tenants { [pscustomobject]@{ customerId = $script:TenantId; displayName = 'Contoso'; defaultDomainName = $script:Domain } }
         Mock Get-CIPPAzDataTableEntity { $script:Links }
         Mock Get-AutotaskServices { [pscustomobject]@{ id = 201; name = 'Managed User' }; [pscustomobject]@{ id = 202; name = 'Managed User Plus' }; [pscustomobject]@{ id = 301; name = 'Managed PC' } }
@@ -259,7 +271,103 @@ Describe 'Push-ContractReviewTenant' {
             $Devices['14'].detail | Should -BeLike 'Same serial as PC-1 (CI 1, serial SN1)*'
         }
 
-        It 'flags a spare whose RMM device id is stale (B1a)' -Skip {
+        It 'flags a spare whose RMM device id is stale (B1a)' {
+            $script:Links = @(New-Link -NcentralId '50')
+            $script:ServiceCis = @(New-Ci 1 -NcId '1'; New-Ci 2 -NcId '2')
+            $script:NcDevices = @(New-NcDevice 1; New-NcDevice 2; New-NcDevice 21)
+            $script:LooseCis = @(
+                New-Ci 11 -Spare '1' -NcId '77'
+                New-Ci 12 -Spare '1' -NcId '21'
+                New-Ci 13 -Spare '1'
+                New-Ci 14 -Spare $null -NcId '21'
+            )
+            Invoke-TenantReview
+            $Devices = @{}
+            foreach ($Row in $script:Written.Where({ $_.section -eq 'Devices not on contract' })) { $Devices[$Row.subject] = $Row }
+            $Devices['11'].check | Should -Be 'Contoso Ltd: spare with stale N-central ID'
+            $Devices['11'].status | Should -Be 'Review'
+            $Devices['11'].detail | Should -Be 'Spare=Yes; in N-central: no.'
+            $Devices['11'].action | Should -Be 'Remove the N-central Device ID from the CI.'
+            $Devices['12'].check | Should -Be 'Contoso Ltd: spare'
+            $Devices['12'].detail | Should -Be 'Spare=Yes; in N-central: yes.'
+            $Devices['13'].check | Should -Be 'Contoso Ltd: spare'
+            $Devices['13'].detail | Should -Be 'Spare=Yes; in N-central: no.'
+            $Devices['14'].check | Should -Be 'Contoso Ltd: Spare field empty'
+            $Devices['14'].detail | Should -Be 'Spare=empty; in N-central: yes.'
+        }
+    }
+
+    Context 'N-central comparison' {
+        It 'matches the workstations of the linked customer to the active CIs, ignoring other device classes' {
+            $script:Links = @(New-Link -NcentralId '50')
+            $script:ServiceCis = @(New-Ci 1 -NcId '1'; New-Ci 2 -NcId '2'; New-Ci 3 -Active $false -NcId '3')
+            $script:NcDevices = @(New-NcDevice 1; New-NcDevice 2 -Class 'laptop - windows'; New-NcDevice 5 -Class 'Server - Windows')
+            Invoke-TenantReview
+            Should -Invoke Get-NcentralDevices -Times 1 -ParameterFilter { $OrgUnitId -eq 50 -and $Configuration.ApiHost -eq 'rmm.example.com' }
+            $Nc = $script:Written.Where({ $_.checkId -eq 'NcentralWorkstations' })[0]
+            $Nc.section | Should -Be 'PC Service Review'
+            $Nc.check | Should -Be 'N-central workstations = active CIs on PC services'
+            $Nc.status | Should -Be 'OK'
+            $Nc.expected | Should -Be 2
+            $Nc.actual | Should -Be 2
+            $Nc.companyId | Should -Be '1001'
+        }
+
+        It 'lists the devices only in N-central and the CIs not found in N-central' {
+            $script:Links = @(New-Link -NcentralId '50')
+            $script:ServiceCis = @(New-Ci 1 -NcId '1'; New-Ci 2; New-Ci 4 -NcId '4')
+            $script:NcDevices = @(New-NcDevice 1; New-NcDevice 9; New-NcDevice 8)
+            Invoke-TenantReview
+            $Nc = $script:Written.Where({ $_.checkId -eq 'NcentralWorkstations' })[0]
+            $Nc.status | Should -Be 'Review'
+            $Nc.expected | Should -Be 3
+            $Nc.actual | Should -Be 3
+            $Nc.detail | Should -Be 'In N-central but not an active CI on contract: NC-9, NC-8. Active CI on contract but not in N-central (by N-central Device ID): PC-2, PC-4.'
+            $Nc.action | Should -Be 'Check each device listed. N-central is supporting evidence here; contract units follow the CIs.'
+        }
+
+        It 'reads a customer shared by two companies on one tenant once' {
+            $script:Links = @(New-Link -NcentralId '50'; New-Link -CompanyId 1002 -Name 'Contoso Labs' -ContractId 5002 -Pc @() -NcentralId '50')
+            $script:ServiceCis = @(New-Ci 1 -NcId '1'; New-Ci 2 -NcId '2')
+            $script:NcDevices = @(New-NcDevice 1; New-NcDevice 2; New-NcDevice 2)
+            Invoke-TenantReview
+            Should -Invoke Get-NcentralDevices -Times 1
+            $Nc = $script:Written.Where({ $_.checkId -eq 'NcentralWorkstations' })
+            $Nc.Count | Should -Be 1
+            $Nc[0].status | Should -Be 'OK'
+            $Nc[0].actual | Should -Be 2
+            $Nc[0].companyId | Should -Be ''
+        }
+
+        It 'skips N-central for a link without an N-central customer' {
+            Invoke-TenantReview
+            Should -Invoke Get-NcentralDevices -Times 0
+            $script:Written.Where({ $_.checkId -eq 'NcentralWorkstations' }).Count | Should -Be 0
+        }
+
+        It 'notes that N-central is off instead of comparing, and shows no N-central evidence' {
+            $script:Links = @(New-Link -NcentralId '50')
+            $script:LooseCis = @(New-Ci 11 -Spare '1' -NcId '77')
+            Invoke-TenantReview -NcentralEnabled $false
+            Should -Invoke Get-NcentralDevices -Times 0
+            $Nc = $script:Written.Where({ $_.checkId -eq 'NcentralWorkstations' })[0]
+            $Nc.status | Should -Be 'Info'
+            $Loose = $script:Written.Where({ $_.subject -eq '11' })[0]
+            $Loose.check | Should -Be 'Contoso Ltd: spare'
+            $Loose.detail | Should -Be 'Spare=Yes.'
+        }
+
+        It 'turns an N-central failure into an Error finding and still reviews the rest' {
+            $script:Links = @(New-Link -NcentralId '50')
+            $script:LooseCis = @(New-Ci 11 -Spare '1' -NcId '77')
+            Mock Get-NcentralDevices { throw 'N-central authentication failed: token rejected' }
+            Invoke-TenantReview
+            $Nc = $script:Written.Where({ $_.checkId -eq 'NcentralWorkstations' })[0]
+            $Nc.status | Should -Be 'Error'
+            $Nc.detail | Should -Be 'N-central could not be read: N-central authentication failed: token rejected'
+            $script:Written.Where({ $_.checkId -eq 'PcServiceUnits' })[0].status | Should -Be 'OK'
+            $script:Written.Where({ $_.subject -eq '11' })[0].check | Should -Be 'Contoso Ltd: spare'
+            $script:Written.Where({ $_.checkId -eq 'TenantFailed' }).Count | Should -Be 0
         }
     }
 
@@ -394,10 +502,28 @@ Describe 'Contract Review endpoints' {
         $Tenants[0].CustomerId | Should -Be 'tenant-a'
         $Tenants[0].CompareDate | Should -Be '2030-04-01'
         $Tenants[0].CategoryIds | Should -Be @(7, 8)
+        $Tenants[0].Ncentral.Enabled | Should -BeFalse
+        $Tenants[0].Ncentral.DeviceClasses | Should -Be @('Workstations - Windows', 'Laptop - Windows')
         @($script:Queued.Batch).Where({ $_.FunctionName -eq 'ContractReviewLicenses' })[0].LicenseNotes[0].match | Should -Be '*Storage*'
         $script:Queued.PostExecution.FunctionName | Should -Be 'ContractReviewFinish'
         $script:Written[0].state | Should -Be 'Running'
         $script:Written[0].sopUrl | Should -Be 'https://docs.example/sop'
+    }
+
+    It 'passes the N-central settings and the chosen device classes to each tenant' {
+        Mock Get-CIPPAzDataTableEntity {
+            switch ($Context) {
+                'Extensionsconfig' { [pscustomobject]@{ config = '{"NCentral":{"Enabled":true,"ApiHost":"rmm.example.com","APIKey":"SentToKeyVault"},"ContractReview":{"ncentralDeviceClasses":"Laptop - Windows, Workstations - Mac"}}' } }
+                'ContractReviewLinks' { [pscustomobject]@{ PartitionKey = 'tenant-a'; RowKey = '1'; enabled = $true } }
+            }
+        }
+        Mock Start-CIPPOrchestrator { $script:Queued = $InputObject }
+        $null = Invoke-ExecContractReviewRun -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Body = [pscustomobject]@{} })
+        $Tenant = @($script:Queued.Batch).Where({ $_.FunctionName -eq 'ContractReviewTenant' })[0]
+        $Tenant.Ncentral.Enabled | Should -BeTrue
+        $Tenant.Ncentral.ApiHost | Should -Be 'rmm.example.com'
+        $Tenant.Ncentral.DeviceClasses | Should -Be @('Laptop - Windows', 'Workstations - Mac')
+        $Tenant.Ncentral.PSObject.Properties.Name | Should -Not -Contain 'APIKey'
     }
 
     It 'refuses to start while another run is still going' {
@@ -435,6 +561,34 @@ Describe 'Contract Review endpoints' {
         $Response = Invoke-ExecSetContractReviewLink -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Body = [pscustomobject]@{ tenantFilter = $script:Domain; companyId = 1001; contractId = 5001; userServiceIds = @(201, 999) } })
         $Response.StatusCode | Should -Be 400
         $script:Written.Count | Should -Be 0
+    }
+
+    It 'saves the N-central customer id on a link and refuses one that is not an id' {
+        Mock Get-Tenants { [pscustomobject]@{ customerId = $script:TenantId; displayName = 'Contoso'; defaultDomainName = $script:Domain } }
+        Mock Get-AzureBillingAutotaskNames { [pscustomobject]@{ companyName = 'Contoso Ltd'; contractName = 'Contoso Managed Services' } }
+        Mock Get-AutotaskServices { [pscustomobject]@{ id = 201 } }
+        $Body = [pscustomobject]@{ tenantFilter = $script:Domain; companyId = 1001; contractId = 5001; userServiceIds = @(201); ncentralCustomerId = 'Contoso' }
+        (Invoke-ExecSetContractReviewLink -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Body = $Body })).StatusCode | Should -Be 400
+        $script:Written.Count | Should -Be 0
+        $Body.ncentralCustomerId = 50
+        (Invoke-ExecSetContractReviewLink -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Body = $Body })).StatusCode | Should -Be 200
+        $script:Written[0].ncentralCustomerId | Should -Be '50'
+    }
+
+    It 'lists N-central customers as id and name, and refuses while the integration is off' {
+        Mock Get-CIPPAzDataTableEntity { [pscustomobject]@{ config = '{"NCentral":{"Enabled":false,"ApiHost":"rmm.example.com"}}' } }
+        Mock Get-NcentralCustomers {}
+        (Invoke-ListNcentralCustomers -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Query = [pscustomobject]@{} })).StatusCode | Should -Be 400
+        Should -Invoke Get-NcentralCustomers -Times 0
+        Mock Get-CIPPAzDataTableEntity { [pscustomobject]@{ config = '{"NCentral":{"Enabled":true,"ApiHost":"rmm.example.com"}}' } }
+        Mock Get-NcentralCustomers { [pscustomobject]@{ customerId = 60; customerName = 'Fabrikam'; parentId = 1 }; [pscustomobject]@{ customerId = 50; customerName = 'Contoso'; parentId = 1 } }
+        $Response = Invoke-ListNcentralCustomers -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Query = [pscustomobject]@{} })
+        $Response.StatusCode | Should -Be 200
+        $Response.Body[0].id | Should -Be 50
+        $Response.Body[0].name | Should -Be 'Contoso'
+        $Response.Body.Count | Should -Be 2
+        Mock Get-NcentralCustomers { throw 'N-central authentication failed: token rejected' }
+        (Invoke-ListNcentralCustomers -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Query = [pscustomobject]@{} })).StatusCode | Should -Be 500
     }
 
     It 'answers 404 when removing a link that does not exist' {
