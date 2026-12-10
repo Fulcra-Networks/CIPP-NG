@@ -1948,6 +1948,57 @@
     "mappingRequired": true
   },
   {
+    "name": "N-able N-central",
+    "id": "NCentral",
+    "type": "NCentral",
+    "cat": "Documentation & Monitoring",
+    "logo": "/assets/integrations/nable_light.png",
+    "logoDark": "/assets/integrations/nable_dark.png",
+    "forceSyncButton": false,
+    "description": "Enable the N-central integration to read customers and devices from N-able N-central.",
+    "helpText": "Read-only. Contract Review uses it to compare the workstations N-central reports for a customer with the devices on the Autotask contract. The API token is the JWT generated for an N-central API user under Administration > User Management > Users > API Access. It stops working if that user's password changes or MFA is turned on.",
+    "links": [
+      {
+        "name": "N-central REST API Documentation",
+        "url": "https://developer.n-able.com/n-central"
+      }
+    ],
+    "SettingOptions": [
+      {
+        "type": "switch",
+        "name": "NCentral.Enabled",
+        "label": "Enable Integration"
+      },
+      {
+        "type": "textField",
+        "name": "NCentral.ApiHost",
+        "label": "N-central server address",
+        "placeholder": "Host name only, for example server.example.com",
+        "required": true,
+        "condition": {
+          "field": "NCentral.Enabled",
+          "compareType": "is",
+          "compareValue": true,
+          "action": "disable"
+        }
+      },
+      {
+        "type": "password",
+        "name": "NCentral.APIKey",
+        "label": "API token (JWT)",
+        "placeholder": "Enter the N-central API user's token. Leave blank to keep your current token.",
+        "required": true,
+        "condition": {
+          "field": "NCentral.Enabled",
+          "compareType": "is",
+          "compareValue": true,
+          "action": "disable"
+        }
+      }
+    ],
+    "mappingRequired": false
+  },
+  {
     "name": "Kaseya BMS",
     "id": "KaseyaBMS",
     "type": "KaseyaBMS",
