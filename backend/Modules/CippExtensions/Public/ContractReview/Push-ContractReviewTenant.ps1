@@ -1,11 +1,12 @@
 function Push-ContractReviewTenant {
     <#
     .SYNOPSIS
-        Contract Review for one tenant: User Service Review, PC Service Review and Devices not on contract.
+        Contract Review for one tenant: User Service Review, PC Service Review, Devices not on contract and Microsoft License Review.
     .DESCRIPTION
         Reviews every enabled Autotask company linked to the tenant together, so companies sharing a tenant are
         compared against one set of licensed users and one set of N-central workstations. Contract units are read as of the run's compare date, with the
-        units in effect today shown when they differ. Writes the tenant's findings in one batch; a failure becomes an
+        units in effect today shown when they differ. A company with only Microsoft contracts takes part in the Microsoft
+        License Review alone. Writes the tenant's findings in one batch; a failure becomes an
         Error finding for the tenant.
     .FUNCTIONALITY
         Entrypoint
@@ -25,6 +26,7 @@ function Push-ContractReviewTenant {
     $DeviceSection = 'Devices not on contract'
     $Findings = [System.Collections.Generic.List[hashtable]]::new()
     $Scope = $CustomerId
+    $AllCompanies = @()
 
     try {
         $Tenant = @(Get-Tenants -TenantFilter $CustomerId -IncludeErrors)[0]
@@ -35,24 +37,29 @@ function Push-ContractReviewTenant {
         $Companies = foreach ($Link in @(Get-CIPPAzDataTableEntity @LinkTable -Filter "PartitionKey eq '$CustomerId'")) {
             if ($Link.enabled -eq $false) { continue }
             $SkuIds = @(foreach ($Sku in @(if ($Link.userSkuIds) { ConvertFrom-Json -InputObject $Link.userSkuIds })) { "$Sku".ToLowerInvariant() })
+            $MicrosoftIds = @(if ($Link.microsoftContractIds) { ConvertFrom-Json -InputObject $Link.microsoftContractIds })
+            $MicrosoftNames = @(if ($Link.microsoftContractNames) { ConvertFrom-Json -InputObject $Link.microsoftContractNames })
             [pscustomobject]@{
-                CompanyId      = [long]$Link.RowKey
-                CompanyName    = if ($Link.companyName) { "$($Link.companyName)" } else { "Company $($Link.RowKey)" }
-                ContractId     = [long]$Link.contractId
-                ContractName   = if ($Link.contractName) { "$($Link.contractName)" } else { "$($Link.contractId)" }
-                UserServiceIds = @(foreach ($Id in @(if ($Link.userServiceIds) { ConvertFrom-Json -InputObject $Link.userServiceIds })) { [long]$Id })
-                PcServiceIds   = @(foreach ($Id in @(if ($Link.pcServiceIds) { ConvertFrom-Json -InputObject $Link.pcServiceIds })) { [long]$Id })
-                UserSkuIds     = if ($SkuIds.Count) { $SkuIds } else { @($DefaultSkuId) }
-                NcentralId     = "$($Link.ncentralCustomerId)".Trim()
-                AdminAccounts  = @(if ($Link.adminAccounts) { ConvertFrom-Json -InputObject $Link.adminAccounts })
-                SharedAccounts = @(if ($Link.sharedAccounts) { ConvertFrom-Json -InputObject $Link.sharedAccounts })
+                CompanyId          = [long]$Link.RowKey
+                CompanyName        = if ($Link.companyName) { "$($Link.companyName)" } else { "Company $($Link.RowKey)" }
+                ContractId         = [long]$Link.contractId
+                ContractName       = if ($Link.contractName) { "$($Link.contractName)" } else { "$($Link.contractId)" }
+                MicrosoftContracts = @(for ($i = 0; $i -lt $MicrosoftIds.Count; $i++) { [pscustomobject]@{ Id = [long]$MicrosoftIds[$i]; Name = "$($MicrosoftNames[$i] ?? $MicrosoftIds[$i])" } })
+                UserServiceIds     = @(foreach ($Id in @(if ($Link.userServiceIds) { ConvertFrom-Json -InputObject $Link.userServiceIds })) { [long]$Id })
+                PcServiceIds       = @(foreach ($Id in @(if ($Link.pcServiceIds) { ConvertFrom-Json -InputObject $Link.pcServiceIds })) { [long]$Id })
+                UserSkuIds         = if ($SkuIds.Count) { $SkuIds } else { @($DefaultSkuId) }
+                NcentralId         = "$($Link.ncentralCustomerId)".Trim()
+                AdminAccounts      = @(if ($Link.adminAccounts) { ConvertFrom-Json -InputObject $Link.adminAccounts })
+                SharedAccounts     = @(if ($Link.sharedAccounts) { ConvertFrom-Json -InputObject $Link.sharedAccounts })
             }
         }
-        $Companies = @($Companies | Sort-Object CompanyName)
-        if ($Companies.Count -eq 0) {
+        $AllCompanies = @($Companies | Sort-Object CompanyName)
+        # Without a managed contract, a company's users and devices are not managed, so they are not reviewed.
+        $Companies = @($AllCompanies.Where({ $_.ContractId }))
+        if ($AllCompanies.Count -eq 0) {
             $Findings.Add((New-ContractReviewFinding -RunId $RunId -Section $UserSection -Scope $Scope -TenantId $CustomerId -Subject $CustomerId `
                         -CheckId 'TenantLinks' -Check 'Contract Review link' -Status Info -Detail 'This tenant has no enabled Autotask company links, so it was not reviewed.'))
-        } else {
+        } elseif ($Companies.Count) {
             $AllServiceIds = [System.Collections.Generic.HashSet[long]]::new()
             foreach ($Company in $Companies) {
                 foreach ($Id in @($Company.UserServiceIds; $Company.PcServiceIds)) { [void]$AllServiceIds.Add($Id) }
@@ -440,6 +447,23 @@ function Push-ContractReviewTenant {
         $Findings.Add((New-ContractReviewFinding -RunId $RunId -Section $UserSection -Scope $Scope -TenantId $CustomerId -Subject $CustomerId `
                     -CheckId 'TenantFailed' -Check 'Review failed' -Status Error -Detail "$($ErrorMessage.NormalizedError)" `
                     -Action 'Run the review again. If it fails again, check the logbook and the Autotask integration.'))
+    }
+
+    if ($AllCompanies.Count) {
+        try {
+            $MicrosoftFindings = @(Get-ContractReviewMicrosoftFindings -RunId $RunId -Tenant $Tenant -Companies $AllCompanies -CompareDate $CompareDate -Today $Today)
+            if (-not $MicrosoftFindings.Count) {
+                $MicrosoftFindings = @(New-ContractReviewFinding -RunId $RunId -Section 'Microsoft License Review' -Scope $Scope -TenantId $CustomerId -Subject $CustomerId `
+                        -CheckId 'MicrosoftLicenseNone' -Check 'No Microsoft licenses to compare' -Status OK)
+            }
+            foreach ($Finding in $MicrosoftFindings) { $Findings.Add($Finding) }
+        } catch {
+            $ErrorMessage = Get-CippException -Exception $_
+            Write-LogMessage -API 'ContractReview' -tenant $Scope -message "The Microsoft License Review failed for $($Scope): $($ErrorMessage.NormalizedError)" -sev Error -LogData $ErrorMessage
+            $Findings.Add((New-ContractReviewFinding -RunId $RunId -Section 'Microsoft License Review' -Scope $Scope -TenantId $CustomerId -Subject $CustomerId `
+                        -CheckId 'MicrosoftReviewFailed' -Check 'Review failed' -Status Error -Detail "$($ErrorMessage.NormalizedError)" `
+                        -Action 'Run the review again. If it fails again, check the logbook and the Autotask integration.'))
+        }
     }
 
     $FindingTable = Get-CIPPTable -TableName 'ContractReviewFindings'

@@ -45,13 +45,7 @@ function Push-ContractReviewLicenses {
                 $License = [CIPP.CippJson]::ConvertFromJson($Row.Data, $LicenseFields)
                 $Available = [int]$License.CountAvailable
                 if ($Available -le 0 -or $Available -ge 9999) { continue }
-                $Terms = @(foreach ($Term in @($License.TermInfo)) {
-                        if ($null -eq $Term) { continue }
-                        $Renews = if (-not $Term.NextLifecycle) { '?' }
-                        elseif ($Term.NextLifecycle -is [datetime]) { $Term.NextLifecycle.ToUniversalTime().ToString('yyyy-MM-dd') }
-                        else { [DateTimeOffset]::Parse("$($Term.NextLifecycle)", [cultureinfo]::InvariantCulture).UtcDateTime.ToString('yyyy-MM-dd') }
-                        "$($Term.TotalLicenses) x $($Term.Term), renews $Renews"
-                    }) -join '; '
+                $Terms = Format-ContractReviewTerms -TermInfo $License.TermInfo
                 $Detail = "Total $($License.TotalLicenses), used $($License.CountUsed). Terms: $Terms"
                 $Note = $null
                 foreach ($Candidate in $Notes) {
