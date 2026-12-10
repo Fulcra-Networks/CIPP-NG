@@ -69,6 +69,8 @@ function Invoke-ExecSetContractReviewLink {
     # N-central customer id (ListNcentralCustomers), for the RMM device checks. Optional.
     $NcentralCustomerId = "$($Request.Body.ncentralCustomerId)".Trim()
     if ($NcentralCustomerId -and -not (($NcentralCustomerId -as [long]) -gt 0)) { $Invalid.Add("N-central customer '$NcentralCustomerId'") }
+    # Review this company. Default true.
+    $Enabled = $Request.Body.enabled -ne $false
     if ($Invalid.Count) {
         return ([HttpResponseContext]@{ StatusCode = [HttpStatusCode]::BadRequest; Body = @{ Results = "These values are not valid ids: $($Invalid -join ', ')." } })
     }
@@ -105,7 +107,7 @@ function Invoke-ExecSetContractReviewLink {
             throw [System.ArgumentException]::new("Autotask has no service with id $($Unknown -join ', ').")
         }
         # A link can still be turned off after a service came off its contract.
-        if ($GroupServices.Count -and $Request.Body.enabled -ne $false) {
+        if ($GroupServices.Count -and $Enabled) {
             $OnContract = [System.Collections.Generic.HashSet[long]]::new()
             foreach ($Id in @(if ($ContractId) { $ContractId }; $MicrosoftContractIds) | Select-Object -Unique) {
                 foreach ($Service in @(Get-AutotaskContractServices -ContractId $Id)) { if ($Service.id) { [void]$OnContract.Add([long]$Service.id) } }
@@ -129,8 +131,7 @@ function Invoke-ExecSetContractReviewLink {
             adminAccounts      = ConvertTo-Json -InputObject @($AdminAccounts) -Compress
             sharedAccounts     = ConvertTo-Json -InputObject @($SharedAccounts) -Compress
             ncentralCustomerId = $NcentralCustomerId
-            # Review this company. Default true.
-            enabled            = $Request.Body.enabled -ne $false
+            enabled            = $Enabled
             updatedBy          = "$($User ?? $Headers.'x-ms-client-principal-name' ?? 'CIPP')"
             updatedAt          = [datetime]::UtcNow.ToString('o')
         }
