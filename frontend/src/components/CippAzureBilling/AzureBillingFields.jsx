@@ -35,32 +35,36 @@ export const companyField = (required) => ({
 // clears a contract picked for the previous one.
 export const AzureBillingContractField = ({
   formControl,
+  name = 'contract',
   label = 'Contract',
+  multiple = false,
+  ...props
 }) => {
   const company = useWatch({ control: formControl.control, name: 'company' })
   const companyId = company?.value
   const previous = useRef(companyId)
   useEffect(() => {
     if (previous.current !== undefined && previous.current !== companyId) {
-      formControl.setValue('contract', null)
+      formControl.setValue(name, multiple ? [] : null)
     }
     previous.current = companyId
-  }, [companyId, formControl])
+  }, [companyId, formControl, name, multiple])
 
   if (!companyId) {
     return (
       <Typography variant="body2" color="text.secondary">
-        Choose the company to pick its contract.
+        Choose the company to pick its {label.toLowerCase()}.
       </Typography>
     )
   }
   return (
     <CippFormComponent
+      {...props}
       type="autoComplete"
       formControl={formControl}
-      name="contract"
+      name={name}
       label={label}
-      multiple={false}
+      multiple={multiple}
       creatable={false}
       api={autotaskApi('contracts', { companyId })}
     />

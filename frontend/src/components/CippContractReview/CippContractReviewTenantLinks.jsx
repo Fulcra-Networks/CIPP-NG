@@ -8,6 +8,7 @@ const join = (items) => (items ?? []).join(', ')
 const toDisplayRow = (link) => ({
   ...link,
   status: link.enabled ? 'Reviewed' : 'Not reviewed',
+  microsoftContracts: join(link.microsoftContractNames),
   userServices: join(link.userServiceIds),
   pcServices: join(link.pcServiceIds),
   ncentralCustomer: link.ncentralCustomerId,
@@ -49,6 +50,7 @@ export const CippContractReviewTenantLinks = ({ customerId }) => {
         simpleColumns={[
           'companyName',
           'contractName',
+          'microsoftContracts',
           'status',
           'userServices',
           'pcServices',

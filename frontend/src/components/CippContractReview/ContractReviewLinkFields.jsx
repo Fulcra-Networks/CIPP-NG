@@ -34,6 +34,8 @@ export const toLinkRow = (tenant, company) => ({
   companyName: company.companyName,
   contractId: company.contractId,
   contractName: company.contractName,
+  microsoftContractIds: company.microsoftContractIds ?? [],
+  microsoftContractNames: company.microsoftContractNames ?? [],
   userServiceIds: company.userServiceIds ?? [],
   pcServiceIds: company.pcServiceIds ?? [],
   userSkuIds: company.userSkuIds ?? [],
@@ -91,7 +93,7 @@ const ContractReviewServicesField = ({ formControl, name, label }) => {
   if (!contractId) {
     return (
       <Typography variant="body2" color="text.secondary">
-        Choose the contract to pick its {label.toLowerCase()}.
+        Choose the managed services contract to pick its {label.toLowerCase()}.
       </Typography>
     )
   }
@@ -208,7 +210,21 @@ const linkFields = (adding) => [
           'A tenant can be linked to several companies. Choosing a company this tenant is already linked to replaces that link.',
       }
     : { ...companyField(true), disabled: true },
-  { name: 'contract', component: AzureBillingContractField, label: 'Contract' },
+  {
+    name: 'contract',
+    component: AzureBillingContractField,
+    label: 'Managed services contract',
+    helperText:
+      'The contract that bills users and PCs. Leave empty for a client that only buys Microsoft licenses.',
+  },
+  {
+    name: 'microsoftContracts',
+    component: AzureBillingContractField,
+    label: 'Microsoft contracts',
+    multiple: true,
+    helperText:
+      'Every contract that bills Microsoft licenses. Their units are compared with the licenses the tenant owns.',
+  },
   { name: 'userServices', component: UserServicesField },
   { name: 'pcServices', component: PcServicesField },
   { name: 'userLicenses', component: UserLicensesField },
@@ -233,6 +249,9 @@ const linkFields = (adding) => [
 const linkDefaults = (row) => ({
   company: option(row.companyId, row.companyName),
   contract: option(row.contractId, row.contractName),
+  microsoftContracts: (row.microsoftContractIds ?? []).map((id, index) =>
+    option(id, row.microsoftContractNames?.[index])
+  ),
   userServices: (row.userServiceIds ?? []).map((id) =>
     option(id, `Service ${id}`)
   ),
@@ -258,6 +277,7 @@ const linkBody = (row, changes) => ({
   tenantFilter: row.customerId,
   companyId: row.companyId ?? null,
   contractId: row.contractId ?? null,
+  microsoftContractIds: row.microsoftContractIds ?? [],
   userServiceIds: row.userServiceIds ?? [],
   pcServiceIds: row.pcServiceIds ?? [],
   userSkuIds: row.userSkuIds ?? [],
@@ -272,6 +292,7 @@ const formBody = (row, form) =>
   linkBody(row, {
     companyId: form.company?.value ?? row.companyId ?? null,
     contractId: form.contract?.value ?? null,
+    microsoftContractIds: values(form.microsoftContracts),
     userServiceIds: values(form.userServices),
     pcServiceIds: values(form.pcServices),
     userSkuIds: values(form.userLicenses),
@@ -293,7 +314,7 @@ export const addLinkAction = {
   customDataformatter: (row, action, form) =>
     formBody({ customerId: row.customerId }, form),
   confirmText:
-    'Link [tenant] to an Autotask company for Contract Review. Each review compares the tenant with the services you pick.',
+    'Link [tenant] to an Autotask company for Contract Review. Choose its managed services contract, its Microsoft contracts, or both.',
   condition: (row) => !!row.defaultDomainName,
   relatedQueryKeys,
 }
