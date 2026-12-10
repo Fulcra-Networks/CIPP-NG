@@ -1,3 +1,5 @@
+import NextLink from 'next/link'
+import { Link } from '@mui/material'
 import { Layout as DashboardLayout } from '../../../layouts/index'
 import { TabbedLayout } from '../../../layouts/TabbedLayout'
 import { CippTablePage } from '../../../components/CippComponents/CippTablePage'
@@ -25,6 +27,24 @@ const toRow = (run) => ({
   ok: run.countOK,
   startedBy: run.startedBy,
 })
+
+// A finished run's state opens its findings.
+const cellRenderers = {
+  state: (row, cell) =>
+    row.state === 'Complete' ? (
+      <Link
+        component={NextLink}
+        href={`/tools/contract-review/run?runId=${encodeURIComponent(row.runId)}`}
+        underline="none"
+        title="View findings"
+        sx={{ '& .MuiChip-root': { cursor: 'pointer' } }}
+      >
+        {cell}
+      </Link>
+    ) : (
+      cell
+    ),
+}
 
 const RunReview = () => {
   const dialog = useDialog()
@@ -85,6 +105,7 @@ const Page = () => (
       'startedBy',
     ]}
     dataMap={toRow}
+    cellRenderers={cellRenderers}
     cardButton={<RunReview />}
     actions={[
       {
