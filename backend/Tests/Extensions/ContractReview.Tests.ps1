@@ -640,17 +640,33 @@ Describe 'Contract Review endpoints' {
         $Saved.ContractReview.ncentralDeviceClasses | Should -Be @('Laptop - Windows', 'Workstations - Mac')
     }
 
-    It 'refuses settings with a bad category id, a note without a pattern or a non-https SOP link' {
+    It 'refuses settings with <Case>' -ForEach @(
+        @{ Case = 'a bad category id'; Change = @{ ciCategoryIds = 'seven' }; Says = '*seven*' }
+        @{ Case = 'a note without a pattern'; Change = @{ licenseNotes = @([pscustomobject]@{ match = ''; note = 'No pattern.' }) }; Says = '*No pattern.*' }
+        @{ Case = 'a pattern that cannot be read'; Change = @{ licenseNotes = @([pscustomobject]@{ match = '*Storage*'; note = 'Fine.' }, [pscustomobject]@{ match = 'Contoso [Plan'; note = 'Spares.' }) }; Says = "*'Contoso ``[Plan' is not a valid pattern*" }
+        @{ Case = 'a non-https SOP link'; Change = @{ sopUrl = 'http://docs.example/sop' }; Says = '*https*' }
+        @{ Case = 'a password in the SOP link'; Change = @{ sopUrl = 'https://user:secret@docs.example/sop' }; Says = '*https*' }
+        @{ Case = 'no category field'; Change = @{ ciCategoryIds = $null }; Says = '*left out ciCategoryIds.*' }
+        @{ Case = 'no license notes field'; Change = @{ licenseNotes = $null }; Says = '*left out licenseNotes.*' }
+        @{ Case = 'no SOP field'; Change = @{ sopUrl = $null }; Says = '*left out sopUrl.*' }
+        @{ Case = 'no device class field'; Change = @{ ncentralDeviceClasses = $null }; Says = '*left out ncentralDeviceClasses.*' }
+    ) {
         Mock Get-CIPPAzDataTableEntity {}
-        foreach ($Body in @(
-                [pscustomobject]@{ ciCategoryIds = 'seven' }
-                [pscustomobject]@{ licenseNotes = @([pscustomobject]@{ match = ''; note = 'No pattern.' }) }
-                [pscustomobject]@{ sopUrl = 'http://docs.example/sop' }
-                [pscustomobject]@{ sopUrl = 'https://user:secret@docs.example/sop' }
-            )) {
-            (Invoke-ExecContractReviewSettings -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Body = $Body })).StatusCode | Should -Be 400
-        }
+        $Body = @{ ciCategoryIds = @(7); licenseNotes = @(); sopUrl = ''; ncentralDeviceClasses = @() }
+        foreach ($Key in $Change.Keys) { if ($null -eq $Change[$Key]) { $Body.Remove($Key) } else { $Body[$Key] = $Change[$Key] } }
+        $Response = Invoke-ExecContractReviewSettings -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Body = [pscustomobject]$Body })
+        $Response.StatusCode | Should -Be 400
+        $Response.Body.Results | Should -BeLike $Says
         $script:Written.Count | Should -Be 0
+    }
+
+    It 'clears the settings that are sent empty' {
+        Mock Get-CIPPAzDataTableEntity { [pscustomobject]@{ config = '{"NCentral":{"Enabled":true},"ContractReview":{"ciCategoryIds":"7, 8","licenseNotes":[{"match":"*Storage*","note":"Not per user."}],"sopUrl":"https://docs.example/sop","ncentralDeviceClasses":["Laptop - Windows"]}}' } }
+        $Body = '{"ciCategoryIds":[],"licenseNotes":[],"sopUrl":"","ncentralDeviceClasses":[]}' | ConvertFrom-Json
+        (Invoke-ExecContractReviewSettings -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Body = $Body })).StatusCode | Should -Be 200
+        $Saved = $script:Written[0].config | ConvertFrom-Json
+        $Saved.NCentral.Enabled | Should -BeTrue
+        ConvertTo-Json -InputObject $Saved.ContractReview -Compress | Should -Be '{"ciCategoryIds":"","licenseNotes":[],"sopUrl":"","ncentralDeviceClasses":[]}'
     }
 
     It 'appends one ignored license and keeps the rest of the settings' {

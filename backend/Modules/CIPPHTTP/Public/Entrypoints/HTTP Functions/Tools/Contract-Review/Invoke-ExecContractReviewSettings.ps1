@@ -12,6 +12,17 @@ function Invoke-ExecContractReviewSettings {
     $APIName = $Request.Params.CIPPEndpoint
     $Headers = $Request.Headers
 
+    # A field left out is refused, so a form that did not load cannot clear the saved settings. Send it empty to clear it.
+    $Missing = @(
+        if ($null -eq $Request.Body.ciCategoryIds) { 'ciCategoryIds' }
+        if ($null -eq $Request.Body.licenseNotes) { 'licenseNotes' }
+        if ($null -eq $Request.Body.sopUrl) { 'sopUrl' }
+        if ($null -eq $Request.Body.ncentralDeviceClasses) { 'ncentralDeviceClasses' }
+    )
+    if ($Missing.Count) {
+        return ([HttpResponseContext]@{ StatusCode = [HttpStatusCode]::BadRequest; Body = @{ Results = "Contract Review settings not saved: the request left out $($Missing -join ', '). Reload the page and try again." } })
+    }
+
     $Invalid = [System.Collections.Generic.List[string]]::new()
     # Autotask configuration item category ids counted as PCs, as a list or one comma-separated string. Empty counts every category.
     $CategoryIds = @(foreach ($Value in @($Request.Body.ciCategoryIds)) {

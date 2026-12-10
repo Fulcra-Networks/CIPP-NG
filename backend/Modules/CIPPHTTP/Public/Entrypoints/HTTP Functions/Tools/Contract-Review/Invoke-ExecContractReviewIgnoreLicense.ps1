@@ -22,10 +22,6 @@ function Invoke-ExecContractReviewIgnoreLicense {
     }
     $Match = "$($Request.Body.match)".Trim()
     $Note = "$($Request.Body.note)".Trim()
-    # An unreadable pattern would fail the whole License Review.
-    try { $null = '' -like $Match } catch {
-        return ([HttpResponseContext]@{ StatusCode = [HttpStatusCode]::BadRequest; Body = @{ Results = "'$Match' is not a valid pattern. Put a backtick before a [ that is part of the license name." } })
-    }
 
     try {
         Set-ContractReviewSettings -AddLicenseNote ([pscustomobject]@{ match = $Match; note = $Note })

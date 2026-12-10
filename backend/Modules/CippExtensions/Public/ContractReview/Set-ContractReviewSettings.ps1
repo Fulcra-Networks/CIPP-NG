@@ -4,7 +4,8 @@ function Set-ContractReviewSettings {
         Changes the Contract Review settings stored with the integration settings.
     .DESCRIPTION
         Replaces only the settings given, and adds one license note when asked. Everything else in the stored
-        configuration is kept. Throws an ArgumentException when the license note's pattern is already there.
+        configuration is kept. Throws an ArgumentException when a given license note's
+        pattern cannot be read, or the one to add is already there.
     .FUNCTIONALITY
         Internal
     #>
@@ -15,6 +16,14 @@ function Set-ContractReviewSettings {
         # A license note (match and note) to add to the ones already stored.
         $AddLicenseNote
     )
+
+    # An unreadable pattern would fail the whole License Review.
+    foreach ($Note in @($Settings['licenseNotes']; $AddLicenseNote)) {
+        if ($null -eq $Note) { continue }
+        try { $null = '' -like $Note.match } catch {
+            throw [System.ArgumentException]::new("'$($Note.match)' is not a valid pattern. Put a backtick before a [ that is part of the license name.")
+        }
+    }
 
     $Table = Get-CIPPTable -TableName Extensionsconfig
     $ConfigRow = Get-CIPPAzDataTableEntity @Table -Filter "PartitionKey eq 'CippExtensions' and RowKey eq 'Config'"

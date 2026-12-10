@@ -7,6 +7,7 @@ import {
   CardContent,
   CardHeader,
   Divider,
+  Skeleton,
   Stack,
   Typography,
 } from '@mui/material'
@@ -45,18 +46,79 @@ const toBody = (form) => ({
   ncentralDeviceClasses: values(form.ncentralDeviceClasses),
 })
 
+const SettingsForm = ({ settings, loadedAt }) => {
+  const formControl = useForm({
+    mode: 'onChange',
+    defaultValues: toForm(settings),
+  })
+
+  useEffect(() => {
+    formControl.reset(toForm(settings))
+  }, [loadedAt]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  return (
+    <CippFormSection
+      formControl={formControl}
+      postUrl="/api/ExecContractReviewSettings"
+      customDataformatter={toBody}
+      relatedQueryKeys={['ContractReviewSettings']}
+      resetForm={false}
+    >
+      <Stack spacing={3}>
+        <ContractReviewCategoryField
+          formControl={formControl}
+          name="ciCategoryIds"
+        />
+        <ContractReviewChipField
+          name="ncentralDeviceClasses"
+          label="N-central device classes counted as workstations (leave empty for Workstations - Windows and Laptop - Windows)"
+          formControl={formControl}
+          options={asOptions(defaultDeviceClasses)}
+        />
+        <CippFormComponent
+          type="textField"
+          name="sopUrl"
+          label="Link to your contract review SOP, shown on each review (https)"
+          formControl={formControl}
+          fullWidth
+          validators={{
+            validate: (value) =>
+              !value ||
+              /^https:\/\/[^\s@/]+(\/\S*)?$/i.test(`${value}`.trim()) ||
+              'Enter an https link, without a user name or password.',
+          }}
+        />
+        <Box>
+          <Typography variant="subtitle1">
+            Licenses that are unassigned on purpose
+          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+            A license whose name or SKU matches a pattern is listed as Info with
+            your note, instead of as a mismatch. Use * as a wildcard, for
+            example *Storage*.
+          </Typography>
+          <CippFormInputArray
+            formControl={formControl}
+            name="licenseNotes"
+            mode="keyValue"
+            addButtonLabel="Add Row"
+            keyPlaceholder="License name or SKU pattern"
+            valuePlaceholder="Note shown on the finding"
+          />
+        </Box>
+      </Stack>
+    </CippFormSection>
+  )
+}
+
 const Page = () => {
   const settings = ApiGetCall({
     url: '/api/ListContractReviewSettings',
     queryKey: 'ContractReviewSettings',
+    staleTime: 0,
   })
-  const formControl = useForm({ mode: 'onChange', defaultValues: toForm() })
-
-  useEffect(() => {
-    if (settings.isSuccess) {
-      formControl.reset(toForm(settings.data))
-    }
-  }, [settings.isSuccess, settings.dataUpdatedAt]) // eslint-disable-line react-hooks/exhaustive-deps
+  // The save replaces every setting, so there is no form until this visit has read them.
+  const loaded = settings.isSuccess && settings.isFetchedAfterMount
 
   return (
     <Box sx={{ py: 2 }}>
@@ -69,65 +131,19 @@ const Page = () => {
         {settings.isError ? (
           <CardContent>
             <Alert severity="error">
-              Could not read the Contract Review settings.
+              Could not read the Contract Review settings, so they cannot be
+              changed right now. Reload the page to try again.
             </Alert>
           </CardContent>
+        ) : loaded ? (
+          <SettingsForm
+            settings={settings.data}
+            loadedAt={settings.dataUpdatedAt}
+          />
         ) : (
-          <CippFormSection
-            formControl={formControl}
-            postUrl="/api/ExecContractReviewSettings"
-            customDataformatter={toBody}
-            relatedQueryKeys={['ContractReviewSettings']}
-            resetForm={false}
-          >
-            <Stack spacing={3}>
-              <ContractReviewCategoryField
-                formControl={formControl}
-                name="ciCategoryIds"
-              />
-              <ContractReviewChipField
-                name="ncentralDeviceClasses"
-                label="N-central device classes counted as workstations (leave empty for Workstations - Windows and Laptop - Windows)"
-                formControl={formControl}
-                options={asOptions(defaultDeviceClasses)}
-              />
-              <CippFormComponent
-                type="textField"
-                name="sopUrl"
-                label="Link to your contract review SOP, shown on each review (https)"
-                formControl={formControl}
-                fullWidth
-                validators={{
-                  validate: (value) =>
-                    !value ||
-                    /^https:\/\/[^\s@/]+(\/\S*)?$/i.test(`${value}`.trim()) ||
-                    'Enter an https link, without a user name or password.',
-                }}
-              />
-              <Box>
-                <Typography variant="subtitle1">
-                  Licenses that are unassigned on purpose
-                </Typography>
-                <Typography
-                  variant="body2"
-                  color="text.secondary"
-                  sx={{ mb: 1 }}
-                >
-                  A license whose name or SKU matches a pattern is listed as
-                  Info with your note, instead of as a mismatch. Use * as a
-                  wildcard, for example *Storage*.
-                </Typography>
-                <CippFormInputArray
-                  formControl={formControl}
-                  name="licenseNotes"
-                  mode="keyValue"
-                  addButtonLabel="Add Row"
-                  keyPlaceholder="License name or SKU pattern"
-                  valuePlaceholder="Note shown on the finding"
-                />
-              </Box>
-            </Stack>
-          </CippFormSection>
+          <CardContent>
+            <Skeleton variant="rounded" height={200} />
+          </CardContent>
         )}
       </Card>
     </Box>
