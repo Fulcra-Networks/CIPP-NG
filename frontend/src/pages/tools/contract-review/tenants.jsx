@@ -1,3 +1,4 @@
+import { Alert } from '@mui/material'
 import { Layout as DashboardLayout } from '../../../layouts/index'
 import { TabbedLayout } from '../../../layouts/TabbedLayout'
 import { CippTablePage } from '../../../components/CippComponents/CippTablePage'
@@ -47,6 +48,12 @@ const Page = () => (
   <CippTablePage
     title="Contract Review tenants"
     tenantInTitle={false}
+    tableFilter={
+      <Alert severity="info">
+        Tenants that are Not linked or Disabled only get the License Review,
+        which looks for unassigned licenses.
+      </Alert>
+    }
     apiUrl="/api/ListContractReviewLinks"
     queryKey="ContractReviewLinks"
     simpleColumns={[
