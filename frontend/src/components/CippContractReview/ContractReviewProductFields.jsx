@@ -159,7 +159,7 @@ export const otherSoftwareDialog = {
     type: 'POST',
     url,
     confirmText:
-      'Use this for other software on a Microsoft contract. Reviews then stop asking which Microsoft product the service bills, for every tenant.',
+      'Use this for other software on a Microsoft contract. Reviews then stop asking which Microsoft product the service bills, for every tenant. If the service is billed for the members of a group, add it under Services billed by group on the tenant’s link instead.',
     customDataformatter: (row, action, form) => ({
       serviceId: form.service?.value,
       reason: form.reason,

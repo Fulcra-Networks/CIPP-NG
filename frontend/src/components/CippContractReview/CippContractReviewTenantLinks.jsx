@@ -8,9 +8,15 @@ const join = (items) => (items ?? []).join(', ')
 const toDisplayRow = (link) => ({
   ...link,
   status: link.enabled ? 'Reviewed' : 'Not reviewed',
-  microsoftContracts: join(link.microsoftContractNames),
+  microsoftAndSoftwareContracts: join(link.microsoftContractNames),
   userServices: join(link.userServiceIds),
   pcServices: join(link.pcServiceIds),
+  servicesBilledByGroup: join(
+    link.groupServices?.map(
+      (item) =>
+        `${item.serviceName}: ${join(item.groups?.map((group) => group.name || group.id))}`
+    )
+  ),
   ncentralCustomer: link.ncentralCustomerId,
   admins: join(link.adminAccounts),
   shared: join(link.sharedAccounts),
@@ -50,10 +56,11 @@ export const CippContractReviewTenantLinks = ({ customerId }) => {
         simpleColumns={[
           'companyName',
           'contractName',
-          'microsoftContracts',
+          'microsoftAndSoftwareContracts',
           'status',
           'userServices',
           'pcServices',
+          'servicesBilledByGroup',
           'ncentralCustomer',
           'admins',
           'shared',

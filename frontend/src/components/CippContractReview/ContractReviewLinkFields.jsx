@@ -4,6 +4,7 @@ import { Typography } from '@mui/material'
 import { ApiGetCall } from '../../api/ApiCall'
 import { CippFormComponent } from '../CippComponents/CippFormComponent'
 import { ContractReviewChipField } from './ContractReviewChipField'
+import { ContractReviewGroupServicesField } from './ContractReviewGroupServicesField'
 import { CippIcons } from '../../utils/icon-registry'
 import { getCippLicenseTranslation } from '../../utils/get-cipp-license-translation'
 import {
@@ -38,6 +39,7 @@ export const toLinkRow = (tenant, company) => ({
   microsoftContractNames: company.microsoftContractNames ?? [],
   userServiceIds: company.userServiceIds ?? [],
   pcServiceIds: company.pcServiceIds ?? [],
+  groupServices: company.groupServices ?? [],
   userSkuIds: company.userSkuIds ?? [],
   adminAccounts: company.adminAccounts ?? [],
   sharedAccounts: company.sharedAccounts ?? [],
@@ -220,13 +222,14 @@ const linkFields = (adding) => [
   {
     name: 'microsoftContracts',
     component: AzureBillingContractField,
-    label: 'Microsoft contracts',
+    label: 'Microsoft and software contracts',
     multiple: true,
     helperText:
-      'Every contract that bills Microsoft licenses. Their units are compared with the licenses the tenant owns.',
+      'Every contract that bills Microsoft licenses or other software. The units are compared with the licenses the tenant owns.',
   },
   { name: 'userServices', component: UserServicesField },
   { name: 'pcServices', component: PcServicesField },
+  { name: 'groupServices', component: ContractReviewGroupServicesField },
   { name: 'userLicenses', component: UserLicensesField },
   {
     name: 'adminAccounts',
@@ -256,6 +259,10 @@ const linkDefaults = (row) => ({
     option(id, `Service ${id}`)
   ),
   pcServices: (row.pcServiceIds ?? []).map((id) => option(id, `Service ${id}`)),
+  groupServices: (row.groupServices ?? []).map((item) => ({
+    service: option(item.serviceId, item.serviceName),
+    groups: (item.groups ?? []).map((group) => option(group.id, group.name)),
+  })),
   userLicenses: (row.userSkuIds ?? []).map((skuId) => ({
     value: skuId,
     label: licenseLabel(skuId),
@@ -280,6 +287,7 @@ const linkBody = (row, changes) => ({
   microsoftContractIds: row.microsoftContractIds ?? [],
   userServiceIds: row.userServiceIds ?? [],
   pcServiceIds: row.pcServiceIds ?? [],
+  groupServices: row.groupServices ?? [],
   userSkuIds: row.userSkuIds ?? [],
   adminAccounts: row.adminAccounts ?? [],
   sharedAccounts: row.sharedAccounts ?? [],
@@ -295,6 +303,13 @@ const formBody = (row, form) =>
     microsoftContractIds: values(form.microsoftContracts),
     userServiceIds: values(form.userServices),
     pcServiceIds: values(form.pcServices),
+    groupServices: (form.groupServices ?? []).map((item) => ({
+      serviceId: item.service?.value,
+      groups: (item.groups ?? []).map((group) => ({
+        id: group.value,
+        name: group.addedFields?.groupName ?? group.label,
+      })),
+    })),
     userSkuIds: values(form.userLicenses),
     adminAccounts: values(form.adminAccounts),
     sharedAccounts: values(form.sharedAccounts),
@@ -314,7 +329,7 @@ export const addLinkAction = {
   customDataformatter: (row, action, form) =>
     formBody({ customerId: row.customerId }, form),
   confirmText:
-    'Link [tenant] to an Autotask company for Contract Review. Choose its managed services contract, its Microsoft contracts, or both.',
+    'Link [tenant] to an Autotask company for Contract Review. Choose its managed services contract, its Microsoft and software contracts, or both.',
   condition: (row) => !!row.defaultDomainName,
   relatedQueryKeys,
 }
