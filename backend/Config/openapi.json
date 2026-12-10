@@ -42882,7 +42882,7 @@
                   },
                   "enabled": {
                     "type": "boolean",
-                    "description": "A link can still be turned off after a service came off its contract."
+                    "description": "Review this company. Default true."
                   },
                   "groupServices": {
                     "type": "string",
