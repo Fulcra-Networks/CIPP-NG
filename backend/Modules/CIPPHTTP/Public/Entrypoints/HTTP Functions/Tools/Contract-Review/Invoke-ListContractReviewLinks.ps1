@@ -5,7 +5,7 @@ function Invoke-ListContractReviewLinks {
     .ROLE
         CIPP.Extension.Read
     .DESCRIPTION
-        Lists every tenant with its Contract Review links to Autotask (company, managed services contract, Microsoft contracts, user and PC services, user licenses) and its link status: Linked, Disabled or Not linked.
+        Lists every tenant with its Contract Review links to Autotask (company, managed services contract, Microsoft and software contracts, user and PC services, services billed by group, user licenses) and its link status: Linked, Disabled or Not linked.
     #>
     [CmdletBinding()]
     param($Request, $TriggerMetadata)
@@ -29,6 +29,7 @@ function Invoke-ListContractReviewLinks {
                     microsoftContractNames = @(if ($Link.microsoftContractNames) { ConvertFrom-Json -InputObject $Link.microsoftContractNames })
                     userServiceIds         = @(if ($Link.userServiceIds) { ConvertFrom-Json -InputObject $Link.userServiceIds })
                     pcServiceIds           = @(if ($Link.pcServiceIds) { ConvertFrom-Json -InputObject $Link.pcServiceIds })
+                    groupServices          = @(if ($Link.groupServices) { ConvertFrom-Json -InputObject $Link.groupServices })
                     userSkuIds             = @(if ($Link.userSkuIds) { ConvertFrom-Json -InputObject $Link.userSkuIds })
                     adminAccounts          = @(if ($Link.adminAccounts) { ConvertFrom-Json -InputObject $Link.adminAccounts })
                     sharedAccounts         = @(if ($Link.sharedAccounts) { ConvertFrom-Json -InputObject $Link.sharedAccounts })
