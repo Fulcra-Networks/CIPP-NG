@@ -45,7 +45,7 @@ function Push-ContractReviewFinish {
         }
 
         $Oldest = $null
-        foreach ($Type in 'Groups', 'LicenseOverview') {
+        foreach ($Type in 'Groups', 'Users', 'LicenseOverview') {
             foreach ($CountRow in @(Get-CIPPDbItem -TenantFilter 'allTenants' -Type $Type -CountsOnly)) {
                 if (-not $CountRow.Timestamp) { continue }
                 $At = ([datetimeoffset]$CountRow.Timestamp).UtcDateTime

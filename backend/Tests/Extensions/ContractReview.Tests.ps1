@@ -45,7 +45,7 @@ BeforeAll {
     $script:Bp = 'cbdc14ab-d96c-4c30-b9f4-6ada7cdc1d46'
 
     function New-Link {
-        param([long]$CompanyId = 1001, [string]$Name = 'Contoso Ltd', [long]$ContractId = 5001, [long[]]$User = @(201), [long[]]$Pc = @(301), [string[]]$Skus = @(), $Enabled = $true, [string]$NcentralId = '')
+        param([long]$CompanyId = 1001, [string]$Name = 'Contoso Ltd', [long]$ContractId = 5001, [long[]]$User = @(201), [long[]]$Pc = @(301), [string[]]$Skus = @(), $Enabled = $true, [string]$NcentralId = '', [string[]]$Admins = @(), [string[]]$Shared = @())
         [pscustomobject]@{
             PartitionKey       = $script:TenantId
             RowKey             = "$CompanyId"
@@ -56,6 +56,8 @@ BeforeAll {
             pcServiceIds       = ConvertTo-Json -InputObject @($Pc) -Compress
             userSkuIds         = ConvertTo-Json -InputObject @($Skus) -Compress
             ncentralCustomerId = $NcentralId
+            adminAccounts      = ConvertTo-Json -InputObject @($Admins) -Compress
+            sharedAccounts     = ConvertTo-Json -InputObject @($Shared) -Compress
             enabled            = $Enabled
         }
     }
@@ -73,6 +75,18 @@ BeforeAll {
             members          = @(foreach ($Member in $Members) { @{ id = $Member; userPrincipalName = "$Member@contoso.com" } })
         }
         [pscustomobject]@{ PartitionKey = $script:Domain; RowKey = "Groups-$($Group.id)"; Data = ($Group | ConvertTo-Json -Depth 5 -Compress) }
+    }
+    function New-UserRow {
+        param([string]$Id, [switch]$Direct, [switch]$ByGroup, [string]$Sku = $script:Bp, [string]$DirectState = 'Active', [switch]$NoStates, [switch]$NoFields, [bool]$Enabled = $true)
+        $User = [ordered]@{ id = $Id; displayName = "User $Id"; userPrincipalName = "$Id@contoso.com"; accountEnabled = $Enabled }
+        if (-not $NoFields) { $User.assignedLicenses = @(if ($Direct -or $ByGroup) { @{ skuId = $Sku } }) }
+        if (-not $NoStates -and -not $NoFields) {
+            $User.licenseAssignmentStates = @(
+                if ($Direct) { @{ skuId = $Sku; assignedByGroup = $null; state = $DirectState } }
+                if ($ByGroup) { @{ skuId = $Sku; assignedByGroup = 'g1'; state = 'Active' } }
+            )
+        }
+        [pscustomobject]@{ PartitionKey = $script:Domain; RowKey = "Users-$Id"; Data = ($User | ConvertTo-Json -Depth 5 -Compress) }
     }
     function New-Ci {
         param([long]$Id, [long]$ServiceId = 301, [bool]$Active = $true, [string]$Serial = '', $Spare, [string]$NcId)
@@ -112,7 +126,14 @@ Describe 'Push-ContractReviewTenant' {
         Mock Get-CIPPAzDataTableEntity { $script:Links }
         Mock Get-AutotaskServices { [pscustomobject]@{ id = 201; name = 'Managed User' }; [pscustomobject]@{ id = 202; name = 'Managed User Plus' }; [pscustomobject]@{ id = 301; name = 'Managed PC' } }
         Mock Get-AutotaskContractServiceUnits { @($script:UnitRows).Where({ $_.contractID -eq $ContractId }) }
-        Mock Get-CIPPDbItem { if ($CountsOnly) { if ($script:CacheTimestamp) { [pscustomobject]@{ RowKey = 'Groups-Count'; Timestamp = $script:CacheTimestamp } } } else { $script:Groups } }
+        $script:Users = @(foreach ($Id in 'u1', 'u2', 'u3', 'u4') { New-UserRow $Id -ByGroup })
+        $script:UsersTimestamp = [datetimeoffset]::UtcNow.AddHours(-2)
+        Mock Get-CIPPDbItem {
+            $Timestamp = if ($Type -eq 'Users') { $script:UsersTimestamp } else { $script:CacheTimestamp }
+            if ($CountsOnly) { if ($Timestamp) { [pscustomobject]@{ RowKey = "$Type-Count"; Timestamp = $Timestamp } } }
+            elseif ($Type -eq 'Users') { $script:Users }
+            else { $script:Groups }
+        }
         Mock Get-AutotaskConfigurationItems { if ($CompanyId -ne 1001) { return } if ($NoContract) { $script:LooseCis } else { $script:ServiceCis } }
         Mock Add-CIPPAzDataTableEntity { foreach ($Row in @($Entity)) { $script:Written.Add($Row) } }
     }
@@ -216,8 +237,183 @@ Describe 'Push-ContractReviewTenant' {
             Invoke-TenantReview
             $script:Written.Where({ $_.checkId -eq 'UserServiceDynamicGroup' })[0].detail | Should -BeLike '*Dynamic users*'
         }
+    }
 
-        It 'excludes admin accounts from the count (B3, D-019)' -Skip {
+    Context 'admin and shared accounts' {
+        BeforeAll {
+            $script:AccountChecks = @('UsersCache', 'UserLicenseDirect', 'UserLicenseDirectAndGroup', 'UserLicenseUnknown', 'AdminAccountExpected', 'AdminAccountBilled',
+                'SharedAccountBilled', 'AccountInBothLists', 'ListedAccountNotFound', 'ListedAccountNoLicense')
+            function Get-AccountFindings { , @($script:Written.Where({ $_.checkId -in $script:AccountChecks })) }
+        }
+
+        It 'adds nothing when every license comes from the group and no account is listed' {
+            $script:Users = @($script:Users; New-UserRow 'u9'; New-UserRow 'u10' -Direct -Sku '11111111-1111-4111-8111-111111111111')
+            Invoke-TenantReview
+            (Get-AccountFindings).Count | Should -Be 0
+        }
+
+        It 'expects the direct license of a listed admin, matching the UPN in any case' {
+            $script:Links = @(New-Link -Admins @(' ADMIN@Contoso.com '))
+            $script:Users = @($script:Users; New-UserRow 'admin' -Direct)
+            Invoke-TenantReview
+            $Found = Get-AccountFindings
+            $Found.Count | Should -Be 1
+            $Found[0].checkId | Should -Be 'AdminAccountExpected'
+            $Found[0].status | Should -Be 'OK'
+            $Found[0].subject | Should -Be 'admin'
+            $Found[0].section | Should -Be 'User Service Review'
+        }
+
+        It 'reports a Mismatch for any other user with a direct license' {
+            $script:Users = @($script:Users; New-UserRow 'u5' -Direct; New-UserRow 'u6' -Direct -Enabled $false)
+            Invoke-TenantReview
+            $Found = Get-AccountFindings
+            $Found.Count | Should -Be 2
+            $Found.checkId | Should -Be @('UserLicenseDirect', 'UserLicenseDirect')
+            $Found.status | Should -Be @('Mismatch', 'Mismatch')
+            $Found[0].subject | Should -Be 'u5'
+            $Found[0].actual | Should -Be 'User u5 (u5@contoso.com)'
+            $Found[0].action | Should -BeLike '*the license group (Licensed users)*admin accounts on the Contract Review link.'
+            $Found[0].detail | Should -Be ''
+            $Found[1].detail | Should -Be 'Sign-in is turned off for this account.'
+            $Found[0].RowKey | Should -Not -Be $Found[1].RowKey
+        }
+
+        It 'reports a Mismatch for direct licenses when no group assigns the license' {
+            $script:Groups = @()
+            $script:Users = @(New-UserRow 'u5' -Direct)
+            Invoke-TenantReview
+            (Get-AccountFindings)[0].checkId | Should -Be 'UserLicenseDirect'
+            (Get-AccountFindings)[0].action | Should -BeLike '*Move them to a license group,*'
+        }
+
+        It 'asks for a review of a direct license on top of the group: <Case>' -ForEach @(
+            @{ Case = 'license from the group'; Id = 'u9'; ByGroup = $true }
+            @{ Case = 'group member whose group license is not applied yet'; Id = 'u4'; ByGroup = $false }
+        ) {
+            $script:Users = @(New-UserRow $Id -Direct -ByGroup:$ByGroup)
+            Invoke-TenantReview
+            $Found = Get-AccountFindings
+            $Found.Count | Should -Be 1
+            $Found[0].checkId | Should -Be 'UserLicenseDirectAndGroup'
+            $Found[0].status | Should -Be 'Review'
+        }
+
+        It 'ignores a direct assignment that failed' {
+            $script:Users = @(New-UserRow 'u5' -Direct -DirectState 'Error')
+            Invoke-TenantReview
+            (Get-AccountFindings).Count | Should -Be 0
+        }
+
+        It 'asks for a review of a listed admin in the license group, and leaves the count alone' {
+            Invoke-TenantReview
+            $Before = $script:Written.Where({ $_.checkId -eq 'UserServiceUnits' })[0]
+            $script:Written.Clear()
+            $script:Links = @(New-Link -Admins @('u4@contoso.com', 'admin@contoso.com') -Shared @('u3@contoso.com'))
+            $script:Users = @($script:Users; New-UserRow 'admin' -Direct; New-UserRow 'u5' -Direct)
+            Invoke-TenantReview
+            $After = $script:Written.Where({ $_.checkId -eq 'UserServiceUnits' })
+            $After.Count | Should -Be 1
+            foreach ($Key in $Before.Keys) { $After[0][$Key] | Should -Be $Before[$Key] }
+            $After[0].expected | Should -Be 4
+            $Billed = $script:Written.Where({ $_.checkId -eq 'AdminAccountBilled' })
+            $Billed.Count | Should -Be 1
+            $Billed[0].status | Should -Be 'Review'
+            $Billed[0].subject | Should -Be 'u4'
+        }
+
+        It 'shows a listed shared account in the license group as billed intentionally' {
+            $script:Links = @(New-Link -Shared @('u2@contoso.com'))
+            Invoke-TenantReview
+            $Found = Get-AccountFindings
+            $Found.Count | Should -Be 1
+            $Found[0].checkId | Should -Be 'SharedAccountBilled'
+            $Found[0].status | Should -Be 'Info'
+        }
+
+        It 'reports a Mismatch for a listed shared account with only a direct license' {
+            $script:Links = @(New-Link -Shared @('room@contoso.com'))
+            $script:Users = @(New-UserRow 'room' -Direct)
+            Invoke-TenantReview
+            $Found = Get-AccountFindings
+            $Found.Count | Should -Be 1
+            $Found[0].checkId | Should -Be 'UserLicenseDirect'
+            $Found[0].status | Should -Be 'Mismatch'
+            $Found[0].action | Should -BeLike 'This shared account is meant to be billed, but is not.*'
+        }
+
+        It 'asks to correct the lists when an account is gone or lost its license' {
+            $script:Links = @(New-Link -Admins @('gone@contoso.com', 'old@contoso.com'))
+            $script:Users = @($script:Users; New-UserRow 'old')
+            Invoke-TenantReview
+            $Found = Get-AccountFindings
+            $Found.Count | Should -Be 2
+            $Found.status | Should -Be @('Review', 'Review')
+            $script:Written.Where({ $_.checkId -eq 'ListedAccountNotFound' })[0].subject | Should -Be 'gone@contoso.com'
+            $script:Written.Where({ $_.checkId -eq 'ListedAccountNoLicense' })[0].subject | Should -Be 'old'
+        }
+
+        It 'reports an account in both lists once' {
+            $script:Links = @(New-Link -Admins @('u4@contoso.com', 'gone@contoso.com') -Shared @('U4@contoso.com', 'GONE@contoso.com'))
+            Invoke-TenantReview
+            $Found = Get-AccountFindings
+            $Found.Count | Should -Be 2
+            $Found.checkId | Sort-Object | Should -Be @('AccountInBothLists', 'ListedAccountNotFound')
+            $script:Written.Where({ $_.checkId -eq 'AccountInBothLists' })[0].detail | Should -BeLike 'It is in the license group*'
+        }
+
+        It 'pools the lists of every company on the tenant' {
+            $script:Links = @(New-Link; New-Link -CompanyId 1002 -Name 'Contoso Labs' -ContractId 5002 -Pc @() -Admins @('admin@contoso.com'))
+            $script:Users = @($script:Users; New-UserRow 'admin' -Direct)
+            Invoke-TenantReview
+            (Get-AccountFindings).checkId | Should -Be 'AdminAccountExpected'
+        }
+
+        It 'does not guess when the cache does not show how a license is assigned' {
+            $script:Links = @(New-Link -Admins @('admin@contoso.com'))
+            $script:Users = @(New-UserRow 'u5' -Direct -NoStates; New-UserRow 'admin' -NoFields; New-UserRow 'u6' -NoStates)
+            Invoke-TenantReview
+            $Found = Get-AccountFindings
+            $Found.Count | Should -Be 1
+            $Found[0].checkId | Should -Be 'UserLicenseUnknown'
+            $Found[0].status | Should -Be 'Error'
+            $Found[0].detail | Should -BeLike '*: admin@contoso.com, u5@contoso.com.'
+        }
+
+        It 'reports one Error and skips these checks when the users cache is <Case>' -ForEach @(@{ Case = 'missing' }, @{ Case = 'empty' }) {
+            $script:Links = @(New-Link -Admins @('admin@contoso.com'))
+            if ($Case -eq 'missing') { $script:UsersTimestamp = $null } else { $script:Users = @() }
+            Invoke-TenantReview
+            $Found = Get-AccountFindings
+            $Found.Count | Should -Be 1
+            $Found[0].checkId | Should -Be 'UsersCache'
+            $Found[0].status | Should -Be 'Error'
+            $script:Written.Where({ $_.checkId -eq 'UserServiceUnits' })[0].status | Should -Be 'OK'
+            $script:Written.Where({ $_.checkId -eq 'PcServiceUnits' })[0].status | Should -Be 'OK'
+            $script:Written.Where({ $_.checkId -eq 'TenantFailed' }).Count | Should -Be 0
+        }
+
+        It 'reports an Error for a users cache older than 36 hours and still checks' {
+            $script:UsersTimestamp = [datetimeoffset]::UtcNow.AddHours(-40)
+            $script:Users = @(New-UserRow 'u5' -Direct)
+            Invoke-TenantReview
+            $script:Written.Where({ $_.checkId -eq 'UsersCache' })[0].detail | Should -BeLike '*40 hours ago*'
+            $script:Written.Where({ $_.checkId -eq 'UserLicenseDirect' }).Count | Should -Be 1
+        }
+
+        It 'still checks without the groups cache' {
+            $script:CacheTimestamp = $null
+            $script:Users = @(New-UserRow 'u1' -ByGroup; New-UserRow 'u5' -Direct)
+            Invoke-TenantReview
+            (Get-AccountFindings).checkId | Should -Be 'UserLicenseDirect'
+        }
+
+        It 'skips a tenant with no user services on its links' {
+            $script:Links = @(New-Link -User @() -Admins @('gone@contoso.com'))
+            $script:Users = @(New-UserRow 'u5' -Direct)
+            Invoke-TenantReview
+            (Get-AccountFindings).Count | Should -Be 0
+            Should -Invoke Get-CIPPDbItem -Times 0 -ParameterFilter { $Type -eq 'Users' }
         }
     }
 

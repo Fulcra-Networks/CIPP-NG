@@ -44,6 +44,8 @@ function Push-ContractReviewTenant {
                 PcServiceIds   = @(foreach ($Id in @(if ($Link.pcServiceIds) { ConvertFrom-Json -InputObject $Link.pcServiceIds })) { [long]$Id })
                 UserSkuIds     = if ($SkuIds.Count) { $SkuIds } else { @($DefaultSkuId) }
                 NcentralId     = "$($Link.ncentralCustomerId)".Trim()
+                AdminAccounts  = @(if ($Link.adminAccounts) { ConvertFrom-Json -InputObject $Link.adminAccounts })
+                SharedAccounts = @(if ($Link.sharedAccounts) { ConvertFrom-Json -InputObject $Link.sharedAccounts })
             }
         }
         $Companies = @($Companies | Sort-Object CompanyName)
@@ -107,11 +109,11 @@ function Push-ContractReviewTenant {
                                 -Action 'Refresh the reporting cache for this tenant, then run the review again.'))
                 }
 
+                $SkuSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+                foreach ($Company in $Companies) { foreach ($Sku in $Company.UserSkuIds) { [void]$SkuSet.Add($Sku) } }
+                $Members = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+                $GroupNames = [System.Collections.Generic.List[string]]::new()
                 if ($null -ne $CacheAge) {
-                    $SkuSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-                    foreach ($Company in $Companies) { foreach ($Sku in $Company.UserSkuIds) { [void]$SkuSet.Add($Sku) } }
-                    $Members = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-                    $GroupNames = [System.Collections.Generic.List[string]]::new()
                     $DynamicGroups = [System.Collections.Generic.List[string]]::new()
                     $GroupFields = [string[]]@('id', 'displayName', 'assignedLicenses', 'members', 'groupTypes')
                     foreach ($Row in @(Get-CIPPDbItem -Partition $Tenant.defaultDomainName -Type 'Groups')) {
@@ -164,6 +166,115 @@ function Push-ContractReviewTenant {
                         } else {
                             $Findings.Add((New-ContractReviewFinding @Common -Status Mismatch -Action "Increase $ServiceLabel from $UnitTotal to $MemberCount, effective each new user's onboarding date."))
                         }
+                    }
+                }
+
+                # Admin and shared accounts. A user counts as billed when they are a cached member of a license group, or when
+                # their license came from a group. The unit comparison above does not use any of this.
+                $AccountCommon = @{
+                    RunId = $RunId; Section = $UserSection; Scope = $Scope; TenantId = $CustomerId
+                    CompanyId = if ($Companies.Count -eq 1) { "$($Companies[0].CompanyId)" } else { '' }
+                }
+                $UsersRow = @(Get-CIPPDbItem -Partition $Tenant.defaultDomainName -Type 'Users' -CountsOnly)[0]
+                $UsersAge = if ($UsersRow.Timestamp) { [datetime]::UtcNow - ([datetimeoffset]$UsersRow.Timestamp).UtcDateTime }
+                $UserRows = @(if ($null -ne $UsersAge) { foreach ($Row in @(Get-CIPPDbItem -Partition $Tenant.defaultDomainName -Type 'Users')) { if ($Row.RowKey -ne 'Users-Count' -and $Row.Data) { $Row } } })
+                # A count row without users is a collection that failed: every listed account would look deleted.
+                if ($UserRows.Count -eq 0 -or $UsersAge.TotalHours -gt 36) {
+                    $Findings.Add((New-ContractReviewFinding @AccountCommon -Subject $CustomerId -CheckId 'UsersCache' -Check 'Reporting cache: users' -Status Error `
+                                -Detail $(if ($UserRows.Count -eq 0) { 'The users for this tenant are not in the reporting cache, so user licenses and the admin and shared accounts were not checked.' } else { "The users for this tenant were last read $([int]$UsersAge.TotalHours) hours ago." }) `
+                                -Action 'Refresh the reporting cache for this tenant, then run the review again.'))
+                }
+                if ($UserRows.Count) {
+                    $Admins = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+                    $Shared = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+                    foreach ($Company in $Companies) {
+                        foreach ($Upn in $Company.AdminAccounts) { if ("$Upn".Trim()) { [void]$Admins.Add("$Upn".Trim()) } }
+                        foreach ($Upn in $Company.SharedAccounts) { if ("$Upn".Trim()) { [void]$Shared.Add("$Upn".Trim()) } }
+                    }
+                    $GroupLabel = if ($GroupNames.Count) { "the license group ($($GroupNames -join ', '))" } else { 'a license group' }
+                    $Found = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+                    $UnknownUsers = [System.Collections.Generic.List[string]]::new()
+                    $UserFields = [string[]]@('id', 'displayName', 'userPrincipalName', 'accountEnabled', 'assignedLicenses', 'licenseAssignmentStates')
+                    foreach ($Row in $UserRows) {
+                        $User = [CIPP.CippJson]::ConvertFromJson($Row.Data, $UserFields)
+                        $Upn = "$($User.userPrincipalName)"
+                        [void]$Found.Add($Upn)
+                        $IsAdmin = $Admins.Contains($Upn)
+                        $IsShared = $Shared.Contains($Upn)
+                        $Direct = $false
+                        $Billed = $Members.Contains("$($User.id)")
+                        $HasState = $false
+                        foreach ($State in $User.licenseAssignmentStates) {
+                            if (-not $State.skuId -or -not $SkuSet.Contains([string]$State.skuId)) { continue }
+                            $HasState = $true
+                            if ($State.assignedByGroup) { $Billed = $true } elseif ($State.state -ne 'Error') { $Direct = $true }
+                        }
+                        # The license is there, or may be, but not how it was assigned: never assume it is direct.
+                        $Unknown = $false
+                        if (-not $HasState) {
+                            foreach ($License in $User.assignedLicenses) { if ($License.skuId -and $SkuSet.Contains([string]$License.skuId)) { $Unknown = $true; break } }
+                            if ($null -eq $User.licenseAssignmentStates -and $null -eq $User.assignedLicenses) { $Unknown = $true }
+                        }
+                        if ($Unknown) { $UnknownUsers.Add($Upn) }
+                        if (-not ($Direct -or $IsAdmin -or $IsShared)) { continue }
+
+                        $Common = $AccountCommon + @{
+                            Subject = "$($User.id)"
+                            Actual  = "$($User.displayName) ($Upn)"
+                            Detail  = if ($User.accountEnabled -eq $false) { 'Sign-in is turned off for this account.' } else { '' }
+                        }
+                        if ($IsAdmin -and $IsShared) {
+                            $Held = if ($Unknown -and -not $Billed) { 'How it gets its user license is not known.' } elseif ($Billed) { 'It is in the license group, so the client is billed for it.' } elseif ($Direct) { 'It holds a user license directly, so the client is not billed for it.' } else { 'It holds no user license.' }
+                            $Common.Detail = "$Held $($Common.Detail)".Trim()
+                            $Findings.Add((New-ContractReviewFinding @Common -CheckId 'AccountInBothLists' -Check 'Listed as both an admin and a shared account' -Status Review `
+                                        -Action 'Keep the account in one list on the Contract Review link: admin accounts are not billed, shared accounts are.'))
+                            continue
+                        }
+                        if (-not $Billed -and -not $Direct) {
+                            if (-not $Unknown) {
+                                $Findings.Add((New-ContractReviewFinding @Common -CheckId 'ListedAccountNoLicense' -Check "$(if ($IsAdmin) { 'Admin' } else { 'Shared' }) account without a user license" -Status Review `
+                                            -Action "Remove the account from the $(if ($IsAdmin) { 'admin' } else { 'shared' }) accounts on the Contract Review link, or check why it lost its license."))
+                            }
+                            continue
+                        }
+                        if ($IsAdmin) {
+                            if ($Billed) {
+                                $Findings.Add((New-ContractReviewFinding @Common -CheckId 'AdminAccountBilled' -Check 'Admin account in the license group' -Status Review `
+                                            -Action "The client is billed for this account. Take it out of $GroupLabel$(if (-not $Direct) { ' and license it directly' }), or remove it from the admin accounts on the Contract Review link."))
+                            } else {
+                                $Findings.Add((New-ContractReviewFinding @Common -CheckId 'AdminAccountExpected' -Check 'Admin account with a direct user license (expected)' -Status OK))
+                            }
+                            continue
+                        }
+                        if ($IsShared -and $Billed) {
+                            $Findings.Add((New-ContractReviewFinding @Common -CheckId 'SharedAccountBilled' -Check 'Shared account in the license group (billed intentionally)' -Status Info))
+                        }
+                        if (-not $Direct) { continue }
+                        if ($Billed) {
+                            $Findings.Add((New-ContractReviewFinding @Common -CheckId 'UserLicenseDirectAndGroup' -Check 'User license assigned directly and by the license group' -Status Review `
+                                        -Action 'The account is already billed through the group. If the direct license is the same one, remove it.'))
+                        } elseif ($IsShared) {
+                            $Findings.Add((New-ContractReviewFinding @Common -CheckId 'UserLicenseDirect' -Check 'User license assigned directly' -Status Mismatch `
+                                        -Action "This shared account is meant to be billed, but is not. Move it to $GroupLabel, or remove the license and take it off the shared accounts on the Contract Review link."))
+                        } else {
+                            $Findings.Add((New-ContractReviewFinding @Common -CheckId 'UserLicenseDirect' -Check 'User license assigned directly' -Status Mismatch `
+                                        -Action "The client is not billed for this user. Move them to $GroupLabel, or remove the license. If this is an admin account, add it to the admin accounts on the Contract Review link."))
+                        }
+                    }
+
+                    $Listed = [System.Collections.Generic.HashSet[string]]::new($Admins, [System.StringComparer]::OrdinalIgnoreCase)
+                    $Listed.UnionWith($Shared)
+                    foreach ($Upn in $Listed) {
+                        if ($Found.Contains($Upn)) { continue }
+                        $ListName = @(if ($Admins.Contains($Upn)) { 'admin' }; if ($Shared.Contains($Upn)) { 'shared' }) -join ' and '
+                        $Findings.Add((New-ContractReviewFinding @AccountCommon -Subject $Upn -Actual $Upn -CheckId 'ListedAccountNotFound' -Check 'Listed account not found in the tenant' -Status Review `
+                                    -Action "Correct or remove the account under $ListName accounts on the Contract Review link."))
+                    }
+                    if ($UnknownUsers.Count) {
+                        $UnknownUsers.Sort([System.StringComparer]::OrdinalIgnoreCase)
+                        $Findings.Add((New-ContractReviewFinding @AccountCommon -Subject $CustomerId -CheckId 'UserLicenseUnknown' -Check 'How user licenses are assigned' -Status Error `
+                                    -Detail "The reporting cache does not show whether these accounts get their license directly or from a group: $($UnknownUsers -join ', ')." `
+                                    -Action 'Refresh the reporting cache for this tenant, then run the review again.'))
                     }
                 }
             }
