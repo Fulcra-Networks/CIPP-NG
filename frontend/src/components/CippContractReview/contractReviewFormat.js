@@ -46,5 +46,12 @@ export const unassignedLicense = (finding) =>
     ? finding.check.slice(0, -unassignedSuffix.length)
     : ''
 
+// The Autotask service id of a service-without-product finding, or '' for any other finding. Its
+// subject is "<contract id>|<service id>".
+export const unmappedServiceId = (finding) =>
+  finding?.checkId === 'MicrosoftServiceUnmapped'
+    ? (/^\d+\|(\d+)$/.exec(finding.subject ?? '')?.[1] ?? '')
+    : ''
+
 // Ignored licenses are matched as PowerShell wildcard patterns; this makes a name match only itself.
 export const escapeLicensePattern = (name) => name.replace(/[`*?[\]]/g, '`$&')

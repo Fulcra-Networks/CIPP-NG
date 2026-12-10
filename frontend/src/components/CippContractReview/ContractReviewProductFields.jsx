@@ -1,5 +1,6 @@
 import { CippIcons } from '../../utils/icon-registry'
 import { autotaskApi, option } from '../CippAzureBilling/AzureBillingFields'
+import { unmappedServiceId } from './contractReviewFormat'
 
 const url = '/api/ExecSetContractReviewProduct'
 const removeUrl = '/api/ExecRemoveContractReviewProduct'
@@ -140,6 +141,23 @@ export const productTenantActions = [
     relatedQueryKeys,
   },
 ]
+
+// On a finding: the service is the one the finding is about.
+export const markServiceAction = {
+  label: 'Mark as not Microsoft',
+  type: 'POST',
+  url,
+  icon: <CippIcons.Block />,
+  hideBulk: true,
+  confirmText:
+    'Mark this service as not a Microsoft license for every tenant? From the next review it is no longer checked against Microsoft products. [check]',
+  fields: [reasonField],
+  customDataformatter: (row, action, form) => ({
+    serviceId: unmappedServiceId(row),
+    reason: form.reason,
+  }),
+  relatedQueryKeys,
+}
 
 export const otherSoftwareDialog = {
   title: 'Mark a service as not a Microsoft license',
