@@ -49,6 +49,7 @@ function Invoke-ExecExtensionsConfig {
             @{ Name = 'Hudu'; Fields = @('BaseUrl'); Url = $true; Secrets = { param($c) 'Hudu'; if ($c.Hudu.CFEnabled -eq $true -and $c.CFZTNA.Enabled -eq $true) { 'CFZTNA' } } }
             @{ Name = 'PWPush'; Fields = @('BaseUrl'); Url = $true; Secrets = { param($c) if ($c.PWPush.UseBearerAuth -eq $true -or $c.PWPush.EmailAddress) { 'PWPush' }; if ($c.PWPush.CFEnabled -eq $true -and $c.CFZTNA.Enabled -eq $true) { 'CFZTNA' } } }
             @{ Name = 'NinjaOne'; Fields = @('Instance'); Secrets = { param($c) 'NinjaOne' } }
+            @{ Name = 'NCentral'; Fields = @('ApiHost'); Secrets = { param($c) 'NCentral' } }
             @{ Name = 'Syncro'; Fields = @('Subdomain'); Secrets = { param($c) 'Syncro' } }
             @{ Name = 'ExternalCSP'; Fields = @('TestUrl', 'CatalogUrl', 'SubscriptionsUrl', 'OrderUrl', 'QuantityUrl', 'CancelUrl'); Url = $true; Secrets = { param($c) 'ExternalCSP' } }
         )
@@ -74,6 +75,10 @@ function Invoke-ExecExtensionsConfig {
                     $Refusals.Add("The $($Route.Name) settings change where the $Secret API key is sent, so the stored key is not reused. Enter a new $Secret API key to save.")
                 }
             }
+        }
+        $NcentralHost = "$($Body.NCentral.ApiHost)".Trim().TrimEnd('/')
+        if ($NcentralHost -and [uri]::CheckHostName($NcentralHost) -ne [System.UriHostNameType]::Dns) {
+            $Refusals.Add('The N-central server address must be a host name such as server.example.com, without https:// or a path.')
         }
         # Arrow's API key is a second stored secret, sent to the same host as the API secret.
         $ArrowHost = "$($Body.AzureBilling.APIHost)".Trim().TrimEnd('/')
@@ -141,7 +146,7 @@ function Invoke-ExecExtensionsConfig {
             $null = Set-ExtensionAPIKey -Extension 'AzureBillingKey' -APIKey $ArrowAuthKey
             $Body.AzureBilling.APIAuthKey = 'SentToKeyVault'
         }
-        $KnownExtensions = @('Autotask', 'AutotaskPSA', 'AzureBilling', 'CFZTNA', 'cippapi', 'ConnectWisePSA', 'CyberDrainManagedBaselines', 'ExternalCSP', 'GitHub', 'Gradient', 'HaloPSA', 'HIBP', 'Hudu', 'IronScales', 'KaseyaBMS', 'NinjaOne', 'Pax8', 'PWPush', 'Sherweb', 'Syncro')
+        $KnownExtensions = @('Autotask', 'AutotaskPSA', 'AzureBilling', 'CFZTNA', 'cippapi', 'ConnectWisePSA', 'ContractReview', 'CyberDrainManagedBaselines', 'ExternalCSP', 'GitHub', 'Gradient', 'HaloPSA', 'HIBP', 'Hudu', 'IronScales', 'KaseyaBMS', 'NCentral', 'NinjaOne', 'Pax8', 'PWPush', 'Sherweb', 'Syncro')
         foreach ($APIKey in $Body.PSObject.Properties.Name) {
             Write-Information "Working on $APIKey"
             if ($APIKey -notin $KnownExtensions) {

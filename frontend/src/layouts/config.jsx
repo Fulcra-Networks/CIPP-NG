@@ -1279,6 +1279,12 @@ export const nativeMenuItems = [
         scope: 'global',
       },
       {
+        title: 'Contract Review',
+        path: '/tools/contract-review',
+        permissions: ['CIPP.Extension.*'],
+        scope: 'global',
+      },
+      {
         title: 'Report Builder',
         path: '/tools/report-builder/generated',
         permissions: ['CIPP.ReportBuilder.*'],

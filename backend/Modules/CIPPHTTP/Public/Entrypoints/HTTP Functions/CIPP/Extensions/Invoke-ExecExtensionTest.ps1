@@ -5,7 +5,7 @@ Function Invoke-ExecExtensionTest {
     .ROLE
         CIPP.Extension.Read
     .DESCRIPTION
-        Tests the stored credentials for a configured third-party integration and reports whether CIPP can connect. extensionName selects which one: HaloPSA, Syncro, Autotask, IronScales, AzureBilling, Gradient, NinjaOne, PWPush, Hudu, Sherweb, ExternalCSP, HIBP, GitHub or CyberDrainManagedBaselines.
+        Tests the stored credentials for a configured third-party integration and reports whether CIPP can connect. extensionName selects which one: HaloPSA, Syncro, Autotask, IronScales, NCentral, AzureBilling, Gradient, NinjaOne, PWPush, Hudu, Sherweb, ExternalCSP, HIBP, GitHub or CyberDrainManagedBaselines.
     #>
     [CmdletBinding()]
     param($Request, $TriggerMetadata)
@@ -57,6 +57,12 @@ Function Invoke-ExecExtensionTest {
                 $IronScalesToken = Get-IronScalesToken -Configuration $Configuration.IronScales
                 $IronScalesCompanies = Get-IronScalesCompany -Configuration $Configuration.IronScales -Token $IronScalesToken
                 $Results = [pscustomobject]@{'Results' = "Successfully Connected to IronScales ($($IronScalesCompanies.Count) companies)" }
+            }
+            'NCentral' {
+                # Signing in proves the host and token; listing customers proves the API user can read them.
+                $null = Get-NcentralToken -Configuration $Configuration.NCentral -Force
+                $NcentralCustomers = @(Get-NcentralCustomers -Configuration $Configuration.NCentral)
+                $Results = [pscustomobject]@{'Results' = "Successfully Connected to N-central ($($NcentralCustomers.Count) customers)" }
             }
             'AzureBilling' {
                 $PollSeconds = "$($Configuration.AzureBilling.PollSeconds)".Trim()

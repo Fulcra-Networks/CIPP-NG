@@ -1,4 +1,4 @@
-import { TextField, IconButton, Typography, Box } from "@mui/material";
+import { Button, TextField, IconButton, Typography, Box } from "@mui/material";
 import { CippIcons } from "../../utils/icon-registry";
 import { Controller, useFieldArray } from "react-hook-form";
 
@@ -16,6 +16,8 @@ export const CippFormInputArray = ({
   placeholder,
   keyPlaceholder = "Key",
   valuePlaceholder = "Value",
+  // Shows a labelled button below the rows instead of the + icon above them.
+  addButtonLabel,
   ...other
 }) => {
   // Convert the name from bracket notation to dot notation
@@ -103,13 +105,25 @@ export const CippFormInputArray = ({
     <Box>
       <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1 }}>
         {label && <Typography variant="body2">{label}</Typography>}
-        <IconButton onClick={() => append(getInitialValue())} variant="outlined" size="small">
-          <CippIcons.Add />
-        </IconButton>
+        {!addButtonLabel && (
+          <IconButton onClick={() => append(getInitialValue())} variant="outlined" size="small">
+            <CippIcons.Add />
+          </IconButton>
+        )}
       </Box>
 
       {fields.map((field, index) =>
         mode === "simple" ? renderSimpleField(field, index) : renderKeyValueField(field, index)
+      )}
+      {addButtonLabel && (
+        <Button
+          variant="contained"
+          color="primary"
+          startIcon={<CippIcons.Add />}
+          onClick={() => append(getInitialValue())}
+        >
+          {addButtonLabel}
+        </Button>
       )}
     </Box>
   );

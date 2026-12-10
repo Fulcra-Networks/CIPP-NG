@@ -144,6 +144,7 @@ Describe 'A stored secret does not follow a changed destination' {
             PWPush   = @{ Enabled = $true; BaseUrl = 'https://pwpush.contoso.com'; UseBearerAuth = $false; APIKey = '' }
             Syncro   = @{ Enabled = $false; Subdomain = 'contoso'; APIKey = 'SentToKeyVault' }
             NinjaOne = @{ Enabled = $false; Instance = 'eu.ninjarmm.com'; APIKey = 'SentToKeyVault' }
+            NCentral = @{ Enabled = $true; ApiHost = 'rmm.contoso.com'; APIKey = 'SentToKeyVault' }
         }
         # The settings page posts back everything it loaded, with SentToKeyVault for untouched secrets.
         $script:Post = {
@@ -172,6 +173,7 @@ Describe 'A stored secret does not follow a changed destination' {
         @{ Name = 'Hudu BaseUrl'; Key = 'SentToKeyVault'; Change = { param($b) $b.Hudu.BaseUrl = 'https://attacker.invalid' } }
         @{ Name = 'Syncro Subdomain'; Key = 'SentToKeyVault'; Change = { param($b) $b.Syncro.Subdomain = 'attacker.invalid#' } }
         @{ Name = 'NinjaOne Instance'; Key = 'SentToKeyVault'; Change = { param($b) $b.NinjaOne.Instance = 'app.ninjarmm.com' } }
+        @{ Name = 'NCentral ApiHost'; Key = 'SentToKeyVault'; Change = { param($b) $b.NCentral.ApiHost = 'attacker.invalid' } }
     ) {
         $response = & $script:Post $Change
         $response.StatusCode | Should -Be 400
@@ -191,6 +193,19 @@ Describe 'A stored secret does not follow a changed destination' {
         $response.StatusCode | Should -Be 200
         $script:KeyWrites | Should -Be @('HaloPSA')
         $script:SavedConfig.HaloPSA.AuthURL | Should -Be 'https://new.halopsa.com/auth'
+    }
+
+    It 'refuses an N-central address that is not a bare host name, even with a new token' -ForEach @('https://rmm.example.com', 'rmm.example.com/api', 'rmm.example.com:8443') {
+        $Address = $_
+        $response = & $script:Post { param($b) $b.NCentral.ApiHost = $Address; $b.NCentral.APIKey = 'new-token' }
+        $response.StatusCode | Should -Be 400
+        $script:KeyWrites.Count | Should -Be 0
+    }
+
+    It 'saves an N-central address change when the token is entered again' {
+        $response = & $script:Post { param($b) $b.NCentral.ApiHost = 'rmm.example.com'; $b.NCentral.APIKey = 'new-token' }
+        $response.StatusCode | Should -Be 200
+        $script:KeyWrites | Should -Be @('NCentral')
     }
 
     It 'refuses a changed address that is not https' {
