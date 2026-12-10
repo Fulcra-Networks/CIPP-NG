@@ -21382,6 +21382,68 @@
         "x-cipp-any-tenant": true
       }
     },
+    "/api/ExecContractReviewIgnoreLicense": {
+      "post": {
+        "summary": "ExecContractReviewIgnoreLicense",
+        "operationId": "ExecContractReviewIgnoreLicense",
+        "tags": [
+          "Tools > Contract-Review"
+        ],
+        "description": "Adds one license pattern to the licenses Contract Review ignores, with the reason. Applies to every tenant from the next review; the other ignored licenses and settings stay as they are.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "match": {
+                    "type": "string",
+                    "description": "License name or SKU to ignore. * ? and [ ] are wildcards; put a backtick before one to match it literally."
+                  },
+                  "note": {
+                    "type": "string",
+                    "description": "Why the license is unassigned on purpose, shown on the finding."
+                  }
+                },
+                "required": [
+                  "match",
+                  "note"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandardResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "CIPP.Extension.ReadWrite",
+        "x-cipp-any-tenant": true
+      }
+    },
     "/api/ExecContractReviewRun": {
       "post": {
         "summary": "ExecContractReviewRun",
@@ -52515,7 +52577,7 @@
         "tags": [
           "Tools > Azure-Billing"
         ],
-        "description": "Lists the Autotask records Azure Billing and Contract Review link to: active customer companies, a company's active recurring contracts, the billing codes Azure charges can use, or services (every active service, or the services on one contract).",
+        "description": "Lists the Autotask records Azure Billing and Contract Review link to: active customer companies, a company's active recurring contracts, the billing codes Azure charges can use, services (every active service, or the services on one contract), or active configuration item categories.",
         "parameters": [
           {
             "name": "companyId",
