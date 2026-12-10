@@ -16,6 +16,8 @@ import { ApiGetCall } from '../../../api/ApiCall'
 import CippFormSection from '../../../components/CippFormPages/CippFormSection'
 import { CippFormComponent } from '../../../components/CippComponents/CippFormComponent'
 import { CippFormInputArray } from '../../../components/CippComponents/CippFormInputArray'
+import { ContractReviewCategoryField } from '../../../components/CippContractReview/ContractReviewCategoryField'
+import { ContractReviewChipField } from '../../../components/CippContractReview/ContractReviewChipField'
 import tabOptions from './tabOptions.json'
 
 const defaultDeviceClasses = ['Workstations - Windows', 'Laptop - Windows']
@@ -79,28 +81,14 @@ const Page = () => {
             resetForm={false}
           >
             <Stack spacing={3}>
-              <CippFormComponent
-                type="autoComplete"
-                name="ciCategoryIds"
-                label="Autotask configuration item categories counted as PCs, by id (leave empty to count every category)"
+              <ContractReviewCategoryField
                 formControl={formControl}
-                multiple
-                creatable
-                options={[]}
-                validators={{
-                  validate: (items) =>
-                    values(items).every((item) =>
-                      /^\d+$/.test(`${item}`.trim())
-                    ) || 'Category ids are numbers, such as 12.',
-                }}
+                name="ciCategoryIds"
               />
-              <CippFormComponent
-                type="autoComplete"
+              <ContractReviewChipField
                 name="ncentralDeviceClasses"
                 label="N-central device classes counted as workstations (leave empty for Workstations - Windows and Laptop - Windows)"
                 formControl={formControl}
-                multiple
-                creatable
                 options={asOptions(defaultDeviceClasses)}
               />
               <CippFormComponent
@@ -133,6 +121,7 @@ const Page = () => {
                   formControl={formControl}
                   name="licenseNotes"
                   mode="keyValue"
+                  addButtonLabel="Add Row"
                   keyPlaceholder="License name or SKU pattern"
                   valuePlaceholder="Note shown on the finding"
                 />
