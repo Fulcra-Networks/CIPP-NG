@@ -3,6 +3,7 @@ import { useWatch } from 'react-hook-form'
 import { Typography } from '@mui/material'
 import { ApiGetCall } from '../../api/ApiCall'
 import { CippFormComponent } from '../CippComponents/CippFormComponent'
+import { ContractReviewChipField } from './ContractReviewChipField'
 import { CippIcons } from '../../utils/icon-registry'
 import { getCippLicenseTranslation } from '../../utils/get-cipp-license-translation'
 import {
@@ -212,21 +213,15 @@ const linkFields = (adding) => [
   { name: 'pcServices', component: PcServicesField },
   { name: 'userLicenses', component: UserLicensesField },
   {
-    type: 'autoComplete',
     name: 'adminAccounts',
+    component: ContractReviewChipField,
     label:
       'Admin accounts that hold a user license on purpose (type and press Enter)',
-    multiple: true,
-    creatable: true,
-    options: [],
   },
   {
-    type: 'autoComplete',
     name: 'sharedAccounts',
+    component: ContractReviewChipField,
     label: 'Shared accounts that are billed on purpose (type and press Enter)',
-    multiple: true,
-    creatable: true,
-    options: [],
   },
   { name: 'ncentralCustomer', component: NcentralCustomerField },
   { type: 'switch', name: 'enabled', label: 'Review this company' },
