@@ -26348,7 +26348,7 @@
         "tags": [
           "CIPP > Extensions"
         ],
-        "description": "Tests the stored credentials for a configured third-party integration and reports whether CIPP can connect. extensionName selects which one: HaloPSA, Syncro, Autotask, IronScales, AzureBilling, Gradient, NinjaOne, PWPush, Hudu, Sherweb, ExternalCSP, HIBP, GitHub or CyberDrainManagedBaselines.",
+        "description": "Tests the stored credentials for a configured third-party integration and reports whether CIPP can connect. extensionName selects which one: HaloPSA, Syncro, Autotask, IronScales, NCentral, AzureBilling, Gradient, NinjaOne, PWPush, Hudu, Sherweb, ExternalCSP, HIBP, GitHub or CyberDrainManagedBaselines.",
         "parameters": [
           {
             "name": "extensionName",
@@ -26368,6 +26368,7 @@
                 "HIBP",
                 "Hudu",
                 "IronScales",
+                "NCentral",
                 "NinjaOne",
                 "PWPush",
                 "Sherweb",
@@ -42695,7 +42696,7 @@
                   },
                   "ncentralCustomerId": {
                     "type": "string",
-                    "description": "N-central customer id, for the RMM device checks."
+                    "description": "N-central customer id (ListNcentralCustomers), for the RMM device checks. Optional."
                   },
                   "pcServiceIds": {
                     "type": "string",
@@ -69470,6 +69471,65 @@
         ],
         "x-cipp-role": "Tenant.ConditionalAccess.Read",
         "x-cipp-tenant-group": true
+      }
+    },
+    "/api/ListNcentralCustomers": {
+      "get": {
+        "summary": "ListNcentralCustomers",
+        "operationId": "ListNcentralCustomers",
+        "tags": [
+          "Tools > Contract-Review"
+        ],
+        "description": "Lists the N-able N-central customers (id and name) the configured N-central API user can see, for linking a tenant to its N-central customer in Contract Review.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "description": "Derived from the fields written into the storage table it reads. Fields taken from the storage writers may be omitted by this endpoint, and the response may carry computed fields not listed here.",
+                    "properties": {
+                      "config": {
+                        "type": "string",
+                        "x-cipp-field-source": "storage"
+                      },
+                      "ETag": {
+                        "type": "string",
+                        "x-cipp-field-source": "storage"
+                      },
+                      "PartitionKey": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "RowKey": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "Timestamp": {
+                        "type": "string",
+                        "x-cipp-field-source": "storage"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "CIPP.Extension.Read",
+        "x-cipp-any-tenant": true
       }
     },
     "/api/ListNewUserDefaults": {
