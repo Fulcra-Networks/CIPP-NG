@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useRouter } from 'next/router'
 import {
   Alert,
@@ -16,11 +16,14 @@ import { CippHead } from '../../../components/CippComponents/CippHead'
 import { CippPropertyListCard } from '../../../components/CippCards/CippPropertyListCard'
 import { CippDataTable } from '../../../components/CippTable/CippDataTable'
 import { CippIcons } from '../../../utils/icon-registry'
+import { usePermissions } from '../../../hooks/use-permissions'
 import {
+  escapeLicensePattern,
   formatDateTime,
   runState,
   sections,
   statuses,
+  unassignedLicense,
 } from '../../../components/CippContractReview/contractReviewFormat'
 
 const NOT_OK = 'Needs attention'
@@ -39,11 +42,65 @@ const offCanvas = {
   ],
 }
 
+const ignoreAction = {
+  label: 'Add to Ignored',
+  type: 'POST',
+  url: '/api/ExecContractReviewIgnoreLicense',
+  icon: <CippIcons.Block />,
+  hideBulk: true,
+  confirmText:
+    'Ignore this license in ALL tenants, not only this one? From the next review it is listed as Info with your reason instead of as a mismatch.',
+  fields: [
+    {
+      type: 'textField',
+      name: 'match',
+      label: 'License name or pattern to ignore in all tenants',
+      disableVariables: true,
+      helperText:
+        'Matches only this license. Use * as a wildcard to match more; a ` before a character matches it literally.',
+      validators: {
+        validate: (value) =>
+          !!value?.trim() || 'Enter the license name or pattern.',
+      },
+    },
+    {
+      type: 'textField',
+      name: 'note',
+      label: 'Reason (required)',
+      disableVariables: true,
+      validators: {
+        validate: (value) =>
+          !!value?.trim() || 'Enter the reason this license is ignored.',
+      },
+    },
+  ],
+  defaultvalues: (row) => ({
+    match: escapeLicensePattern(unassignedLicense(row)),
+    note: '',
+  }),
+  customDataformatter: (row, action, form) => ({
+    match: form.match,
+    note: form.note,
+  }),
+  relatedQueryKeys: ['ContractReviewSettings'],
+}
+
 const Page = () => {
   const router = useRouter()
   const runId = `${router.query.runId ?? ''}`
   const validRun = /^\d{19}$/.test(runId)
   const [statusFilter, setStatusFilter] = useState(NOT_OK)
+  const { checkPermissions } = usePermissions()
+  const canIgnore = checkPermissions(['CIPP.Extension.ReadWrite'])
+  const licenseActions = useMemo(
+    () => [
+      {
+        ...ignoreAction,
+        hideCondition: (row) => !canIgnore || !unassignedLicense(row),
+      },
+    ],
+    [canIgnore]
+  )
 
   const runs = ApiGetCall({
     url: '/api/ListContractReviewRuns',
@@ -65,6 +122,7 @@ const Page = () => {
       section: item.section,
       scope: item.scope,
       check: item.check,
+      checkId: item.checkId,
       status: item.status,
       expected: item.expected,
       actual: item.actual,
@@ -195,6 +253,9 @@ const Page = () => {
               data={shown.filter((item) => item.section === section)}
               isFetching={findings.isFetching}
               simpleColumns={['scope', 'check', 'status', 'expected', 'actual']}
+              actions={
+                section === 'License Review' ? licenseActions : undefined
+              }
               offCanvas={offCanvas}
               offCanvasOnRowClick
             />

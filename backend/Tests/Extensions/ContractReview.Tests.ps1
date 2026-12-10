@@ -434,6 +434,20 @@ Describe 'Push-ContractReviewLicenses' {
         $script:Written.Where({ $_.status -eq 'OK' }).Count | Should -Be 0
     }
 
+    # The escaped patterns are the ones escapeLicensePattern produces; tests/utils/contractReviewFormat.test.js checks that half.
+    It 'matches only the license an escaped Add to Ignored pattern was made from' {
+        $Name = 'Contoso [Plan] 1* (EU)? `x'
+        Add-License $Name 2
+        Add-License 'Contoso P 1 Extra (EU)y `x' 3
+        Add-License 'Contoso [Plan] 1 and more (EU)? `x' 4
+        Push-ContractReviewLicenses -Item ([pscustomobject]@{ RunId = '1'; LicenseNotes = @([pscustomobject]@{ match = 'Contoso `[Plan`] 1`* (EU)`? ``x'; note = 'Kept as spares.' }) })
+        $Noted = @($script:Written.Where({ $_.status -eq 'Info' }))
+        $Noted.Count | Should -Be 1
+        $Noted[0].check | Should -BeExactly "$Name`: unassigned (noted)"
+        $Noted[0].detail | Should -BeLike 'Kept as spares. Total 10*'
+        $script:Written.Where({ $_.status -eq 'Mismatch' }).Count | Should -Be 2
+    }
+
     It 'reports an Error for a tenant with no cached licenses' {
         $script:Licenses = [ordered]@{}
         $script:CountRows = @()
@@ -639,6 +653,55 @@ Describe 'Contract Review endpoints' {
         $script:Written.Count | Should -Be 0
     }
 
+    It 'appends one ignored license and keeps the rest of the settings' {
+        Mock Get-CIPPAzDataTableEntity { [pscustomobject]@{ config = '{"NCentral":{"Enabled":true,"ApiHost":"rmm.example.com"},"ContractReview":{"ciCategoryIds":"7, 8","licenseNotes":[{"match":"*Storage*","note":"Not per user."}],"sopUrl":"https://docs.example/sop","APIKey":"SentToKeyVault"}}' } }
+        $Response = Invoke-ExecContractReviewIgnoreLicense -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Body = [pscustomobject]@{ match = ' Contoso Plan 1 '; note = ' Kept as spares. ' } })
+        $Response.StatusCode | Should -Be 200
+        $Response.Body.Results | Should -BeLike '*all tenants*next review*past reviews do not change*'
+        $script:Written.Count | Should -Be 1
+        $Saved = $script:Written[0].config | ConvertFrom-Json
+        $Saved.NCentral.ApiHost | Should -Be 'rmm.example.com'
+        $Saved.ContractReview.ciCategoryIds | Should -Be '7, 8'
+        $Saved.ContractReview.sopUrl | Should -Be 'https://docs.example/sop'
+        $Saved.ContractReview.APIKey | Should -Be 'SentToKeyVault'
+        $Saved.ContractReview.licenseNotes.match | Should -Be @('*Storage*', 'Contoso Plan 1')
+        $Saved.ContractReview.licenseNotes.note | Should -Be @('Not per user.', 'Kept as spares.')
+    }
+
+    It 'stores the first ignored license as a list' {
+        Mock Get-CIPPAzDataTableEntity {}
+        (Invoke-ExecContractReviewIgnoreLicense -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Body = [pscustomobject]@{ match = 'Contoso Plan 1'; note = 'Spares.' } })).StatusCode | Should -Be 200
+        $script:Written[0].config | Should -Be '{"ContractReview":{"licenseNotes":[{"match":"Contoso Plan 1","note":"Spares."}]}}'
+    }
+
+    It 'does not add a pattern that is already ignored' {
+        Mock Get-CIPPAzDataTableEntity { [pscustomobject]@{ config = '{"ContractReview":{"licenseNotes":[{"match":"Contoso Plan 1","note":"Spares."}]}}' } }
+        $Response = Invoke-ExecContractReviewIgnoreLicense -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Body = [pscustomobject]@{ match = 'contoso plan 1'; note = 'Again.' } })
+        $Response.StatusCode | Should -Be 400
+        $Response.Body.Results | Should -BeLike "*already ignored*Spares.*"
+        $script:Written.Count | Should -Be 0
+    }
+
+    It 'refuses to ignore a license with <Case>' -ForEach @(
+        @{ Case = 'no reason'; Match = 'Contoso Plan 1'; Note = $null }
+        @{ Case = 'a blank reason'; Match = 'Contoso Plan 1'; Note = "  `t" }
+        @{ Case = 'no pattern'; Match = ' '; Note = 'Spares.' }
+        @{ Case = 'a pattern that cannot be read'; Match = 'Contoso [Plan'; Note = 'Spares.' }
+    ) {
+        Mock Get-CIPPAzDataTableEntity {}
+        (Invoke-ExecContractReviewIgnoreLicense -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Body = [pscustomobject]@{ match = $Match; note = $Note } })).StatusCode | Should -Be 400
+        $script:Written.Count | Should -Be 0
+    }
+
+    It 'lists the configuration item categories for the picker' {
+        Mock Get-AutotaskConfigurationItemCategories { [pscustomobject]@{ id = 8; name = 'Workstation' }; [pscustomobject]@{ id = 7; name = 'Laptop' } }
+        $Response = Invoke-ListAzureBillingAutotask -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Query = [pscustomobject]@{ type = 'cicategories' } })
+        $Response.StatusCode | Should -Be 200
+        $Response.Body.name | Should -Be @('Laptop', 'Workstation')
+        Mock Get-AutotaskConfigurationItemCategories { throw 'Autotask is unreachable' }
+        (Invoke-ListAzureBillingAutotask -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Query = [pscustomobject]@{ type = 'cicategories' } })).StatusCode | Should -Be 500
+    }
+
     It 'lists the services on one contract for the picker, and refuses a contract id that is not a number' {
         Mock Get-AutotaskContractServices { [pscustomobject]@{ id = 301; name = 'Managed PC' }; [pscustomobject]@{ id = 201; name = 'Managed User' } }
         Mock Get-AutotaskServices {}
@@ -712,6 +775,14 @@ Describe 'Autotask query shapes' {
         $script:Query | Should -BeLike '*"value":`[201`]*'
         $null = Get-AutotaskConfigurationItems -CompanyId 1001
         $script:Query | Should -BeLike '{"filter":`[*'
+    }
+
+    It 'asks for the active configuration item categories' {
+        Mock Get-AutotaskAPIResource { $script:Resource = $Resource; $script:Query = $SearchQuery; [pscustomobject]@{ id = 7; name = 'Laptop'; isActive = $true; nickname = '' } }
+        $Rows = @(Get-AutotaskConfigurationItemCategories)
+        $script:Resource | Should -Be 'ConfigurationItemCategories'
+        @(($script:Query | ConvertFrom-Json).filter)[0].field | Should -Be 'isActive'
+        $Rows[0].PSObject.Properties.Name | Should -Be @('id', 'name')
     }
 
     It 'asks for active items without a contract service, limited to the categories given' {

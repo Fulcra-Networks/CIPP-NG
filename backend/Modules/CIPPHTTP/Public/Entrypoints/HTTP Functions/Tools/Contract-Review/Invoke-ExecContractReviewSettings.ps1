@@ -44,25 +44,15 @@ function Invoke-ExecContractReviewSettings {
     }
 
     try {
-        $Table = Get-CIPPTable -TableName Extensionsconfig
-        $ConfigRow = Get-CIPPAzDataTableEntity @Table -Filter "PartitionKey eq 'CippExtensions' and RowKey eq 'Config'"
-        $Config = if ($ConfigRow.config) { $ConfigRow.config | ConvertFrom-Json -Depth 10 } else { [pscustomobject]@{} }
-        $Block = [ordered]@{}
-        foreach ($Property in @(if ($Config.ContractReview) { $Config.ContractReview.PSObject.Properties })) {
-            if ($Property.Name -notin @('ciCategoryIds', 'licenseNotes', 'sopUrl', 'ncentralDeviceClasses')) { $Block[$Property.Name] = $Property.Value }
-        }
-        $Block.ciCategoryIds = @($CategoryIds) -join ', '
-        $Block.licenseNotes = @($LicenseNotes)
-        $Block.sopUrl = $SopUrl
-        $Block.ncentralDeviceClasses = @($DeviceClasses)
-        $Config | Add-Member -NotePropertyName ContractReview -NotePropertyValue ([pscustomobject]$Block) -Force
-        Add-CIPPAzDataTableEntity @Table -Force -Entity @{
-            PartitionKey = 'CippExtensions'
-            RowKey       = 'Config'
-            config       = [string]($Config | ConvertTo-Json -Depth 10 -Compress)
+        $CategoryText = @($CategoryIds) -join ', '
+        Set-ContractReviewSettings -Settings @{
+            ciCategoryIds         = $CategoryText
+            licenseNotes          = @($LicenseNotes)
+            sopUrl                = $SopUrl
+            ncentralDeviceClasses = @($DeviceClasses)
         }
         $Message = 'Saved the Contract Review settings.'
-        Write-LogMessage -headers $Headers -API $APIName -tenant 'none' -message "$Message Categories $($Block.ciCategoryIds); $($LicenseNotes.Count) license notes; device classes $($DeviceClasses -join ', ')." -sev Info
+        Write-LogMessage -headers $Headers -API $APIName -tenant 'none' -message "$Message Categories $CategoryText; $($LicenseNotes.Count) license notes; device classes $($DeviceClasses -join ', ')." -sev Info
         $StatusCode = [HttpStatusCode]::OK
     } catch {
         $ErrorMessage = Get-CippException -Exception $_
