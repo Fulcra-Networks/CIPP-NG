@@ -47,6 +47,9 @@ function Invoke-ExecSetContractReviewLink {
     $AdminAccounts = @(foreach ($Value in @($Request.Body.adminAccounts)) { if ("$Value".Trim()) { "$($Value.value ?? $Value)".Trim() } })
     # Shared accounts that are billed on purpose.
     $SharedAccounts = @(foreach ($Value in @($Request.Body.sharedAccounts)) { if ("$Value".Trim()) { "$($Value.value ?? $Value)".Trim() } })
+    # N-central customer id (ListNcentralCustomers), for the RMM device checks. Optional.
+    $NcentralCustomerId = "$($Request.Body.ncentralCustomerId)".Trim()
+    if ($NcentralCustomerId -and -not (($NcentralCustomerId -as [long]) -gt 0)) { $Invalid.Add("N-central customer '$NcentralCustomerId'") }
     if ($Invalid.Count) {
         return ([HttpResponseContext]@{ StatusCode = [HttpStatusCode]::BadRequest; Body = @{ Results = "These values are not valid ids: $($Invalid -join ', ')." } })
     }
@@ -83,8 +86,7 @@ function Invoke-ExecSetContractReviewLink {
             userSkuIds         = ConvertTo-Json -InputObject @($UserSkuIds) -Compress
             adminAccounts      = ConvertTo-Json -InputObject @($AdminAccounts) -Compress
             sharedAccounts     = ConvertTo-Json -InputObject @($SharedAccounts) -Compress
-            # N-central customer id, for the RMM device checks.
-            ncentralCustomerId = "$($Request.Body.ncentralCustomerId)".Trim()
+            ncentralCustomerId = $NcentralCustomerId
             # Review this company. Default true.
             enabled            = $Request.Body.enabled -ne $false
             updatedBy          = "$($User ?? $Headers.'x-ms-client-principal-name' ?? 'CIPP')"
