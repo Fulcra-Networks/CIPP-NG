@@ -1,5 +1,5 @@
 # Pester tests for Contract Review: units by date, the tenant checks (User Service, PC Service, Devices not on
-# contract, with the N-central comparison), the License Review, the Microsoft License Review, the run's post-execution and the endpoints' guards.
+# contract, with the N-central comparison), the License Review, the Microsoft and Group License Reviews, the run's post-execution and the endpoints' guards.
 # All data is made up.
 
 BeforeAll {
@@ -1462,6 +1462,259 @@ Describe 'Microsoft contracts on links' {
         $Response.Body[0].contractNames | Should -Be 'Contoso Ltd Managed Services'
         $Json = ConvertTo-Json -InputObject $Response.Body[0].companies -Depth 5 -Compress
         $Json | Should -BeLike '*"microsoftContractIds":`[`],"microsoftContractNames":`[`]*"microsoftContractIds":`[6001`],"microsoftContractNames":`["Microsoft"`]*'
+    }
+}
+
+Describe 'Group License Review' {
+    BeforeAll {
+        $script:GroupId = 'aaaaaaaa-1111-4000-8000-000000000001'
+        $script:GroupId2 = 'bbbbbbbb-1111-4000-8000-000000000002'
+        function New-GroupLink {
+            param([long]$CompanyId = 1001, [long[]]$Microsoft = @(6001), [switch]$Managed, [string[]]$Groups = @($script:GroupId), [long]$Service = 701)
+            $Link = if ($Managed) { New-Link -CompanyId $CompanyId } else { New-Link -CompanyId $CompanyId -User @() -Pc @() }
+            if (-not $Managed) { $Link.PSObject.Properties.Remove('contractId'); $Link.PSObject.Properties.Remove('contractName') }
+            $Link | Add-Member -NotePropertyMembers @{
+                microsoftContractIds   = ConvertTo-Json -InputObject @($Microsoft) -Compress
+                microsoftContractNames = ConvertTo-Json -InputObject @(foreach ($Id in $Microsoft) { "Software $Id" }) -Compress
+            }
+            if ($Service) { $Link | Add-Member -NotePropertyName groupServices -NotePropertyValue (ConvertTo-Json -Depth 4 -Compress -InputObject @(@{ serviceId = $Service; serviceName = 'Saved VPN'; groups = @(foreach ($Id in $Groups) { @{ id = $Id; name = 'Saved group' } }) })) }
+            $Link
+        }
+        function New-PlainGroup {
+            param([string]$Id = $script:GroupId, [string]$Name = 'VPN users', [object[]]$Members = @('u1', 'u2'), [switch]$Dynamic, [switch]$NoMembers)
+            $Group = [ordered]@{ id = $Id; displayName = $Name; assignedLicenses = @(); groupTypes = @(if ($Dynamic) { 'DynamicMembership' }) }
+            if (-not $NoMembers -and -not $Dynamic) { $Group.members = @(foreach ($Member in $Members) { if ($Member -is [string]) { @{ '@odata.type' = '#microsoft.graph.user'; id = $Member; userPrincipalName = "$Member@contoso.com" } } else { $Member } }) }
+            [pscustomobject]@{ PartitionKey = $script:Domain; RowKey = "Groups-$Id"; Data = ($Group | ConvertTo-Json -Depth 5 -Compress) }
+        }
+        function Get-GroupRows { $script:Written.Where({ $_.section -eq 'Group License Review' }) }
+    }
+
+    BeforeEach {
+        $script:Written = [System.Collections.Generic.List[object]]::new()
+        $script:Links = @(New-GroupLink)
+        $script:Mappings = @()
+        $script:Owned = @()
+        $script:Groups = @(New-PlainGroup)
+        $script:CacheTimestamp = [datetimeoffset]::UtcNow.AddHours(-2)
+        $script:UnitRows = @(New-UnitRow 701 '2030-03-01' '2030-04-30' 2 -ContractId 6001)
+        Mock Write-LogMessage {}
+        Mock Get-Tenants { [pscustomobject]@{ customerId = $script:TenantId; displayName = 'Contoso'; defaultDomainName = $script:Domain } }
+        Mock Get-CIPPAzDataTableEntity { switch ($Context) { 'ContractReviewLinks' { $script:Links } 'ContractReviewProducts' { $script:Mappings } } }
+        Mock Get-AutotaskServices { foreach ($Id in $Ids) { [pscustomobject]@{ id = $Id; name = "Service $Id" } } }
+        Mock Get-AutotaskContractServiceUnits { @($script:UnitRows).Where({ $_.contractID -eq $ContractId -and (-not $ServiceIds -or $ServiceIds -contains $_.serviceID) }) }
+        Mock Get-AutotaskConfigurationItems {}
+        Mock Get-NcentralDevices {}
+        Mock Get-CIPPDbItem {
+            if ($CountsOnly) { if ($Type -ne 'Groups') { [pscustomobject]@{ Timestamp = [datetimeoffset]::UtcNow } } elseif ($script:CacheTimestamp) { [pscustomobject]@{ RowKey = 'Groups-Count'; Timestamp = $script:CacheTimestamp } } }
+            elseif ($Type -eq 'Groups') { $script:Groups }
+            elseif ($Type -eq 'LicenseOverview') { $script:Owned }
+            elseif ($Type -eq 'Users') { New-UserRow 'u1' -ByGroup }
+        }
+        Mock Add-CIPPAzDataTableEntity { foreach ($Row in @($Entity)) { $script:Written.Add($Row) } }
+    }
+
+    It 'is OK when members equal units, also on a link with only a software contract' {
+        Invoke-TenantReview
+        $Rows = @(Get-GroupRows)
+        $Rows.Count | Should -Be 1
+        $Rows[0].checkId | Should -Be 'GroupServiceUnits'
+        $Rows[0].status | Should -Be 'OK'
+        $Rows[0].subject | Should -Be '701'
+        $Rows[0].check | Should -Be 'VPN users members = Service 701 units from 2030-04-01'
+        $Rows[0].expected | Should -Be 2
+        $Rows[0].actual | Should -Be 2
+        $Rows[0].companyId | Should -Be '1001'
+    }
+
+    It 'adds nothing for links without the setting' {
+        $script:Links = @(New-GroupLink -Service 0)
+        Invoke-TenantReview
+        @(Get-GroupRows).Count | Should -Be 0
+        Should -Invoke Get-CIPPDbItem -Times 0 -Exactly -ParameterFilter { $Type -eq 'Groups' }
+    }
+
+    It 'asks to <Word> when there are <Units> units' -ForEach @(
+        @{ Word = 'increase'; Units = 1; Action = 'Increase Service 701 from 1 to 2, effective the date each member was added.' }
+        @{ Word = 'decrease'; Units = 5; Action = 'Decrease Service 701 from 5 to 2, effective 2030-04-01 (1st of the following month).' }
+        @{ Word = 'increase'; Units = 0; Action = 'Increase Service 701 from 0 to 2, effective the date each member was added.' }
+    ) {
+        $script:UnitRows = @(New-UnitRow 701 '2030-03-01' '2030-04-30' $Units -ContractId 6001)
+        Invoke-TenantReview
+        @(Get-GroupRows)[0].status | Should -Be 'Mismatch'
+        @(Get-GroupRows)[0].action | Should -Be $Action
+    }
+
+    It 'reviews when the units of today match and a change is already scheduled' {
+        $script:UnitRows = @(New-UnitRow 701 '2030-03-01' '2030-03-31' 2 -ContractId 6001; New-UnitRow 701 '2030-04-01' '2030-04-30' 3 -ContractId 6001)
+        Invoke-TenantReview
+        @(Get-GroupRows)[0].status | Should -Be 'Review'
+        @(Get-GroupRows)[0].detail | Should -Be 'Scheduled change already on the contract: 2 now -> 3 from 2030-04-01.'
+    }
+
+    It 'counts a member of several groups once, and leaves out members that are not users' {
+        $script:Links = @(New-GroupLink -Groups $script:GroupId, $script:GroupId2)
+        $script:Groups = @(
+            New-PlainGroup
+            New-PlainGroup -Id $script:GroupId2 -Name 'VPN admins' -Members 'u2', 'u3', @{ '@odata.type' = '#microsoft.graph.device'; id = 'd1' }, @{ '@odata.type' = '#microsoft.graph.group'; id = 'g1' }
+        )
+        $script:UnitRows = @(New-UnitRow 701 '2030-03-01' '2030-04-30' 3 -ContractId 6001)
+        Invoke-TenantReview
+        $Row = @(Get-GroupRows)[0]
+        $Row.status | Should -Be 'OK'
+        $Row.check | Should -BeLike 'VPN admins, VPN users members*'
+        $Row.detail | Should -Be 'Not counted: 2 member(s) that are not users, such as devices or nested groups.'
+    }
+
+    It 'counts an empty group as 0' {
+        $script:Groups = @(New-PlainGroup -Members @())
+        Invoke-TenantReview
+        @(Get-GroupRows)[0].status | Should -Be 'Mismatch'
+        @(Get-GroupRows)[0].expected | Should -Be 0
+    }
+
+    It 'reports an Error instead of a count when <Case>' -ForEach @(
+        @{ Case = 'a group is not in the cache'; Text = '*Saved group is not in the reporting cache*'; Act = { $script:Groups = @() } }
+        @{ Case = 'a group is dynamic'; Text = '*VPN users is a dynamic group*'; Act = { $script:Groups = @(New-PlainGroup -Dynamic) } }
+        @{ Case = 'the members could not be read'; Text = '*members of VPN users are not all*'; Act = { $script:Groups = @(New-PlainGroup -NoMembers) } }
+        @{ Case = 'one of two groups is missing'; Text = '*Saved group is not in*'; Act = { $script:Links = @(New-GroupLink -Groups $script:GroupId, $script:GroupId2) } }
+        @{ Case = 'the service is off the contract'; Text = 'No units for Service 701*'; Act = { $script:UnitRows = @() } }
+    ) {
+        . $Act
+        Invoke-TenantReview
+        $Rows = @(Get-GroupRows)
+        $Rows.Count | Should -Be 1
+        $Rows[0].checkId | Should -Be 'GroupServiceUnits'
+        $Rows[0].subject | Should -Be '701'
+        $Rows[0].status | Should -Be 'Error'
+        $Rows[0].Contains('expected') | Should -BeFalse
+        $Rows[0].detail | Should -BeLike $Text
+    }
+
+    It 'pools the groups and units of companies sharing the tenant' {
+        $script:Links = @(New-GroupLink; New-GroupLink -CompanyId 1002 -Microsoft 6002 -Groups $script:GroupId2)
+        $script:Groups = @(New-PlainGroup; New-PlainGroup -Id $script:GroupId2 -Name 'Labs VPN' -Members 'u2', 'u3')
+        $script:UnitRows = @(New-UnitRow 701 '2030-03-01' '2030-04-30' 2 -ContractId 6001; New-UnitRow 701 '2030-03-01' '2030-04-30' 1 -ContractId 6002)
+        Invoke-TenantReview
+        $Rows = @(Get-GroupRows)
+        $Rows.Count | Should -Be 1
+        $Rows[0].status | Should -Be 'OK'
+        $Rows[0].companyId | Should -Be ''
+        $Rows[0].detail | Should -BeLike 'Units: Software 600? 2; Software 600? 1.'
+    }
+
+    It 'adds up the managed and the software contract' {
+        $script:Links = @(New-GroupLink -Managed)
+        $script:UnitRows = @(New-UnitRow 701 '2030-03-01' '2030-04-30' 1; New-UnitRow 701 '2030-03-01' '2030-04-30' 1 -ContractId 6001; New-UnitRow 201 '2030-03-01' '2030-04-30' 0; New-UnitRow 301 '2030-03-01' '2030-04-30' 0)
+        Invoke-TenantReview
+        @(Get-GroupRows)[0].status | Should -Be 'OK'
+    }
+
+    It 'reports a missing or old groups cache once (managed: <Managed>, missing: <Missing>)' -ForEach @(
+        @{ Managed = $false; Missing = $true; Count = 1 }
+        @{ Managed = $false; Missing = $false; Count = 2 }
+        @{ Managed = $true; Missing = $true; Count = 0 }
+        @{ Managed = $true; Missing = $false; Count = 1 }
+    ) {
+        $script:Links = @(New-GroupLink -Managed:$Managed)
+        $script:CacheTimestamp = if ($Missing) { $null } else { [datetimeoffset]::UtcNow.AddHours(-40) }
+        Invoke-TenantReview
+        @(Get-GroupRows).Count | Should -Be $Count
+        $script:Written.Where({ $_.checkId -eq 'GroupsCache' }).Count | Should -Be 1
+    }
+
+    It 'does not report the service again as an unmapped or a Microsoft service' {
+        $Sku = 'cccccccc-0000-4000-8000-000000000003'
+        $script:Mappings = @([pscustomobject]@{ PartitionKey = 'default'; RowKey = "sku-$Sku"; name = 'Plan C'; notBilled = $false; serviceIds = '[701]'; serviceNames = '["Service 701"]' })
+        $Data = @{ License = 'Plan C'; skuId = $Sku; CountAvailable = '0'; TotalLicenses = '9' } | ConvertTo-Json -Compress
+        $script:Owned = @([pscustomobject]@{ RowKey = "LicenseOverview-$Sku"; Data = $Data })
+        Invoke-TenantReview
+        @(Get-GroupRows)[0].status | Should -Be 'OK'
+        $script:Written.Where({ $_.section -eq 'Microsoft License Review' }).checkId | Should -Be @('MicrosoftLicenseNone')
+        $script:Written.Clear()
+        $script:Mappings = @()
+        Invoke-TenantReview
+        $script:Written.checkId | Should -Not -Contain 'MicrosoftServiceUnmapped'
+        $script:Written.Clear()
+        $script:Links = @(New-GroupLink -Service 0)
+        Invoke-TenantReview
+        $script:Written.Where({ $_.checkId -eq 'MicrosoftServiceUnmapped' })[0].action | Should -BeLike '*Services billed by group*'
+    }
+
+    It 'still compares a product with its other services' {
+        $Sku = 'cccccccc-0000-4000-8000-000000000003'
+        $script:Mappings = @([pscustomobject]@{ PartitionKey = 'default'; RowKey = "sku-$Sku"; name = 'Plan C'; notBilled = $false; serviceIds = '[701,702]'; serviceNames = '["Service 701","Service 702"]' })
+        $Data = @{ License = 'Plan C'; skuId = $Sku; CountAvailable = '0'; TotalLicenses = '9' } | ConvertTo-Json -Compress
+        $script:Owned = @([pscustomobject]@{ RowKey = "LicenseOverview-$Sku"; Data = $Data })
+        $script:UnitRows = @(New-UnitRow 701 '2030-03-01' '2030-04-30' 2 -ContractId 6001; New-UnitRow 702 '2030-03-01' '2030-04-30' 9 -ContractId 6001)
+        Invoke-TenantReview
+        $Row = $script:Written.Where({ $_.checkId -eq 'MicrosoftLicenseUnits' })[0]
+        $Row.status | Should -Be 'OK'
+        $Row.check | Should -Be 'Plan C licenses = Service 702 units from 2030-04-01'
+    }
+
+    It 'keeps the other findings when it fails' {
+        Mock Get-AutotaskServices { throw 'Autotask is down' } -ParameterFilter { $Ids -contains 701 -and @($Ids).Count -eq 1 }
+        $script:Mappings = @([pscustomobject]@{ PartitionKey = 'default'; RowKey = 'service-701'; notBilled = $true })
+        $script:UnitRows = @()
+        Invoke-TenantReview
+        @(Get-GroupRows).checkId | Should -Be @('GroupReviewFailed')
+        $script:Written.Where({ $_.section -eq 'Microsoft License Review' }).Count | Should -BeGreaterThan 0
+    }
+}
+
+Describe 'Services billed by group on links' {
+    BeforeEach {
+        $script:Written = [System.Collections.Generic.List[object]]::new()
+        Mock Write-LogMessage {}
+        Mock Get-Tenants { [pscustomobject]@{ customerId = $script:TenantId; displayName = 'Contoso'; defaultDomainName = $script:Domain } }
+        Mock Get-AzureBillingAutotaskNames { [pscustomobject]@{ companyName = 'Contoso Ltd'; contractName = "Contract $ContractId" } }
+        Mock Get-AutotaskServices { foreach ($Id in $Ids) { [pscustomobject]@{ id = $Id; name = "Service $Id" } } }
+        Mock Get-AutotaskContractServices { if ($ContractId -eq 5001) { [pscustomobject]@{ id = 201 }; [pscustomobject]@{ id = 702 } } else { [pscustomobject]@{ id = 701 } } }
+        Mock Add-CIPPAzDataTableEntity { foreach ($Row in @($Entity)) { $script:Written.Add($Row) } }
+        function Invoke-SetGroupLink {
+            param($Entries, $Extra = @{})
+            $Body = @{ tenantFilter = $script:Domain; companyId = 1001; contractId = 5001; userServiceIds = @(201); microsoftContractIds = @(6001); groupServices = $Entries } + $Extra
+            Invoke-ExecSetContractReviewLink -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Body = ($Body | ConvertTo-Json -Depth 6 | ConvertFrom-Json) })
+        }
+        $script:Group = @{ id = 'AAAAAAAA-1111-4000-8000-000000000001'; name = 'VPN users' }
+    }
+
+    It 'saves services of either contract with their groups, and lists them back' {
+        (Invoke-SetGroupLink @(@{ serviceId = 701; groups = @($script:Group, $script:Group) }, @{ serviceId = 702; groups = @($script:Group) })).StatusCode | Should -Be 200
+        $script:Written[0].groupServices | Should -Be '[{"serviceId":701,"serviceName":"Service 701","groups":[{"id":"aaaaaaaa-1111-4000-8000-000000000001","name":"VPN users"}]},{"serviceId":702,"serviceName":"Service 702","groups":[{"id":"aaaaaaaa-1111-4000-8000-000000000001","name":"VPN users"}]}]'
+        $Saved = [pscustomobject]$script:Written[0]
+        Mock Get-CIPPAzDataTableEntity { $Saved; New-Link -CompanyId 1002 }
+        $Response = Invoke-ListContractReviewLinks -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Query = [pscustomobject]@{} })
+        $Companies = $Response.Body[0].companies
+        @($Companies[0].groupServices).Count | Should -Be 2
+        ConvertTo-Json -InputObject $Companies[0].groupServices -Depth 4 -Compress | Should -Be $script:Written[0].groupServices
+        @($Companies[1].groupServices).Count | Should -Be 0
+        # What the list returns can be saved again, and turned off and on.
+        (Invoke-SetGroupLink $Companies[0].groupServices @{ enabled = $false }).StatusCode | Should -Be 200
+        $script:Written[1].groupServices | Should -Be $script:Written[0].groupServices
+    }
+
+    It 'does not store or look up anything when the link has none' {
+        (Invoke-SetGroupLink $null).StatusCode | Should -Be 200
+        $script:Written[0].ContainsKey('groupServices') | Should -BeFalse
+        Should -Invoke Get-AutotaskContractServices -Times 0 -Exactly
+    }
+
+    It 'refuses <Case>' -ForEach @(
+        @{ Case = 'a service that is not an id'; Entries = @(@{ serviceId = 'x'; groups = @('aaaaaaaa-1111-4000-8000-000000000001') }) }
+        @{ Case = 'a group that is not a GUID'; Entries = @(@{ serviceId = 701; groups = @(@{ id = 'VPN users' }) }) }
+        @{ Case = 'a service without groups'; Entries = @(@{ serviceId = 701; groups = @() }) }
+        @{ Case = 'a service listed twice'; Entries = @(@{ serviceId = 701; groups = @('aaaaaaaa-1111-4000-8000-000000000001') }, @{ serviceId = 701; groups = @('aaaaaaaa-1111-4000-8000-000000000001') }) }
+        @{ Case = 'a service that is also a user service'; Entries = @(@{ serviceId = 201; groups = @('aaaaaaaa-1111-4000-8000-000000000001') }) }
+        @{ Case = 'a service that is on none of the contracts'; Entries = @(@{ serviceId = 703; groups = @('aaaaaaaa-1111-4000-8000-000000000001') }) }
+    ) {
+        (Invoke-SetGroupLink $Entries).StatusCode | Should -Be 400
+        $script:Written.Count | Should -Be 0
+    }
+
+    It 'lets a link be turned off after its service came off the contract' {
+        (Invoke-SetGroupLink @(@{ serviceId = 703; groups = @($script:Group) }) @{ enabled = $false }).StatusCode | Should -Be 200
+        $script:Written[0].groupServices | Should -BeLike '*703*'
     }
 }
 
