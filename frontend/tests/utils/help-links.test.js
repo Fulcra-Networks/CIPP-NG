@@ -19,6 +19,7 @@ const NO_DOCS_YET = new Set([
   '/endpoint/MEM/policy-failures',
   '/tenant/administration/nhi',
   '/tools/azure-billing',
+  '/tools/contract-review',
 ])
 
 // Same resolution getHelpLinks uses: a nav item's docsPath overrides the pathname-derived

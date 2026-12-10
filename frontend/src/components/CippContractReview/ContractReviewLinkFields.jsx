@@ -215,13 +215,16 @@ const linkFields = (adding) => [
   {
     name: 'adminAccounts',
     component: ContractReviewChipField,
-    label:
-      'Admin accounts that hold a user license on purpose (type and press Enter)',
+    label: 'Admin accounts (type a username and press Enter)',
+    helperText:
+      'Accounts that hold a user license directly and are not billed. Any other user with a directly assigned user license is reported. Checked only when the tenant has user services.',
   },
   {
     name: 'sharedAccounts',
     component: ContractReviewChipField,
-    label: 'Shared accounts that are billed on purpose (type and press Enter)',
+    label: 'Shared accounts (type a username and press Enter)',
+    helperText:
+      'Accounts in the license group that are billed on purpose. They are reported if they are not in the group.',
   },
   { name: 'ncentralCustomer', component: NcentralCustomerField },
   { type: 'switch', name: 'enabled', label: 'Review this company' },
