@@ -6,6 +6,7 @@ import { useForm } from 'react-hook-form'
 import { renderWithProviders } from '../../test-utils'
 import { ContractReviewChipField } from '../../../src/components/CippContractReview/ContractReviewChipField'
 import { ContractReviewCategoryField } from '../../../src/components/CippContractReview/ContractReviewCategoryField'
+import { ContractReviewGroupServicesField } from '../../../src/components/CippContractReview/ContractReviewGroupServicesField'
 import { CippFormInputArray } from '../../../src/components/CippComponents/CippFormInputArray'
 import { ApiGetCall } from '../../../src/api/ApiCall'
 
@@ -134,6 +135,80 @@ describe('ContractReviewCategoryField', () => {
     ).toBeInTheDocument()
     expect(screen.getByText('7')).toBeInTheDocument()
     expect(saved()).toEqual(['7', '101'])
+  })
+})
+
+describe('ContractReviewGroupServicesField', () => {
+  const setup = (defaultValues) =>
+    renderWithProviders(
+      <Harness defaultValues={defaultValues}>
+        {(formControl) => (
+          <ContractReviewGroupServicesField
+            formControl={formControl}
+            row={{ defaultDomainName: 'contoso.com' }}
+          />
+        )}
+      </Harness>
+    )
+
+  it('reads the services of every contract on the link and requires a service and a group', async () => {
+    const user = userEvent.setup()
+    setup({
+      contract: { value: 5 },
+      microsoftContracts: [{ value: 6 }, { value: 5 }],
+      groupServices: [],
+    })
+    expect(ApiGetCall.mock.lastCall[0]).toMatchObject({
+      bulkRequest: true,
+      waiting: true,
+      data: [
+        { type: 'services', contractId: 5 },
+        { type: 'services', contractId: 6 },
+      ],
+    })
+    await user.click(
+      screen.getByRole('button', { name: 'Add a service billed by group' })
+    )
+    await user.click(screen.getByText('Confirm'))
+    expect(await screen.findByText('Choose the service.')).toBeInTheDocument()
+    expect(screen.getByText('Choose at least one group.')).toBeInTheDocument()
+    expect(onSubmit).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Remove service' }))
+    await user.click(screen.getByText('Confirm'))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled())
+  })
+
+  it('shows saved services and removes the right one', async () => {
+    const user = userEvent.setup()
+    setup({
+      microsoftContracts: [{ value: 6 }],
+      groupServices: [
+        {
+          service: { value: 701, label: 'VPN' },
+          groups: [{ value: 'g1', label: 'VPN users' }],
+        },
+        {
+          service: { value: 702, label: 'Backup' },
+          groups: [{ value: 'g2', label: 'Backup users' }],
+        },
+      ],
+    })
+    expect(screen.getByDisplayValue('VPN')).toBeInTheDocument()
+    await user.click(
+      screen.getAllByRole('button', { name: 'Remove service' })[0]
+    )
+    expect(form.getValues('groupServices')).toMatchObject([
+      { service: { value: 702 }, groups: [{ value: 'g2' }] },
+    ])
+    expect(screen.getByDisplayValue('Backup')).toBeInTheDocument()
+    expect(screen.queryByDisplayValue('VPN')).not.toBeInTheDocument()
+  })
+
+  it('cannot add a service before a contract is chosen', () => {
+    setup({ groupServices: [] })
+    expect(
+      screen.getByRole('button', { name: 'Add a service billed by group' })
+    ).toBeDisabled()
   })
 })
 

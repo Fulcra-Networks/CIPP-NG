@@ -96,6 +96,13 @@ describe('Contract Review products page', () => {
 })
 
 describe('Contract Review link actions', () => {
+  const groupServices = [
+    {
+      serviceId: 701,
+      serviceName: 'VPN',
+      groups: [{ id: 'group-1', name: 'VPN users' }],
+    },
+  ]
   const row = toLinkRow(
     { customerId: 'tenant-1', defaultDomainName: 'contoso.com' },
     {
@@ -105,6 +112,7 @@ describe('Contract Review link actions', () => {
       adminAccounts: ['admin@contoso.com'],
       microsoftContractIds: [6001, 6002],
       microsoftContractNames: ['Microsoft', 'Copilot'],
+      groupServices,
     }
   )
 
@@ -127,6 +135,40 @@ describe('Contract Review link actions', () => {
       microsoftContractIds: [6001, 6002],
       userServiceIds: [201],
     })
+  })
+
+  it('keeps services billed by group when a review is paused, resumed or edited', () => {
+    for (const label of [
+      'Stop reviewing this company',
+      'Review this company again',
+    ]) {
+      expect(action(linkActions, label).customDataformatter(row)).toMatchObject(
+        { groupServices }
+      )
+    }
+    const edit = action(linkActions, 'Edit link')
+    const form = edit.defaultvalues(row)
+    expect(form.groupServices[0].service).toEqual({ value: 701, label: 'VPN' })
+    form.groupServices[0].groups.push({
+      value: 'group-2',
+      label: 'Admins (dynamic, cannot be counted)',
+      addedFields: { groupName: 'Admins' },
+    })
+    expect(edit.customDataformatter(row, edit, form).groupServices).toEqual([
+      {
+        serviceId: 701,
+        groups: [
+          { id: 'group-1', name: 'VPN users' },
+          { id: 'group-2', name: 'Admins' },
+        ],
+      },
+    ])
+    const plain = toLinkRow({}, { companyId: 1 })
+    expect(edit.defaultvalues(plain).groupServices).toEqual([])
+    expect(
+      edit.customDataformatter(plain, edit, edit.defaultvalues(plain))
+        .groupServices
+    ).toEqual([])
   })
 
   it('saves a link with only Microsoft contracts', () => {
