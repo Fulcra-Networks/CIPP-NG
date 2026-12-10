@@ -21443,6 +21443,72 @@
         "x-cipp-any-tenant": true
       }
     },
+    "/api/ExecContractReviewSettings": {
+      "post": {
+        "summary": "ExecContractReviewSettings",
+        "operationId": "ExecContractReviewSettings",
+        "tags": [
+          "Tools > Contract-Review"
+        ],
+        "description": "Saves the Contract Review settings. Only the Contract Review settings change; the other integrations' settings stay as they are.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "ciCategoryIds": {
+                    "type": "string",
+                    "description": "Autotask configuration item category ids counted as PCs, as a list or one comma-separated string. Empty counts every category."
+                  },
+                  "licenseNotes": {
+                    "type": "string",
+                    "description": "Licenses that are unassigned on purpose: match is a license name or SKU pattern (wildcards allowed), note is shown on the finding."
+                  },
+                  "ncentralDeviceClasses": {
+                    "type": "string",
+                    "description": "N-central device classes counted as workstations. Empty uses Workstations - Windows and Laptop - Windows."
+                  },
+                  "sopUrl": {
+                    "type": "string",
+                    "description": "Link to the SOP shown on each run. Empty for none."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandardResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "CIPP.Extension.ReadWrite",
+        "x-cipp-any-tenant": true
+      }
+    },
     "/api/ExecConvertMailbox": {
       "post": {
         "summary": "ExecConvertMailbox",
@@ -52449,12 +52515,21 @@
         "tags": [
           "Tools > Azure-Billing"
         ],
-        "description": "Lists the Autotask records Azure Billing and Contract Review link to: active customer companies, a company's active recurring contracts, the billing codes Azure charges can use, or active services.",
+        "description": "Lists the Autotask records Azure Billing and Contract Review link to: active customer companies, a company's active recurring contracts, the billing codes Azure charges can use, or services (every active service, or the services on one contract).",
         "parameters": [
           {
             "name": "companyId",
             "in": "query",
             "description": "Autotask company id, for type contracts.",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "contractId",
+            "in": "query",
+            "description": "Autotask contract id, for type services: only the services on that contract.",
             "required": false,
             "schema": {
               "type": "integer"
@@ -56011,6 +56086,83 @@
                       },
                       "unitsComparedAsOf": {
                         "x-cipp-field-source": "frontend"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "CIPP.Extension.Read",
+        "x-cipp-any-tenant": true
+      }
+    },
+    "/api/ListContractReviewSettings": {
+      "get": {
+        "summary": "ListContractReviewSettings",
+        "operationId": "ListContractReviewSettings",
+        "tags": [
+          "Tools > Contract-Review"
+        ],
+        "description": "Returns the Contract Review settings: the Autotask configuration item categories counted as PCs, the notes for licenses that are unassigned on purpose, the SOP link shown on a run, and the N-central device classes counted as workstations.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "description": "Derived from the fields written into the storage table it reads, and the fields the endpoint selects onto each record. Fields taken from the storage writers may be omitted by this endpoint, and the response may carry computed fields not listed here.",
+                    "properties": {
+                      "ciCategoryIds": {
+                        "x-cipp-field-source": "backend"
+                      },
+                      "config": {
+                        "type": "string",
+                        "x-cipp-field-source": "storage"
+                      },
+                      "ETag": {
+                        "type": "string",
+                        "x-cipp-field-source": "storage"
+                      },
+                      "licenseNotes": {
+                        "x-cipp-field-source": "backend"
+                      },
+                      "match": {
+                        "x-cipp-field-source": "backend"
+                      },
+                      "ncentralDeviceClasses": {
+                        "x-cipp-field-source": "backend"
+                      },
+                      "note": {
+                        "x-cipp-field-source": "backend"
+                      },
+                      "PartitionKey": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "RowKey": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "sopUrl": {
+                        "x-cipp-field-source": "backend"
+                      },
+                      "Timestamp": {
+                        "type": "string",
+                        "x-cipp-field-source": "storage"
                       }
                     }
                   }
