@@ -1,21 +1,47 @@
 import { Layout as DashboardLayout } from '../../../layouts/index'
 import { TabbedLayout } from '../../../layouts/TabbedLayout'
 import { CippTablePage } from '../../../components/CippComponents/CippTablePage'
+import { CippContractReviewTenantLinks } from '../../../components/CippContractReview/CippContractReviewTenantLinks'
+import {
+  addLinkAction,
+  linkActions,
+  toLinkRow,
+} from '../../../components/CippContractReview/ContractReviewLinkFields'
 import tabOptions from './tabOptions.json'
 
 const join = (values) => (values ?? []).join(', ')
 
+// A tenant with one link also carries that link's fields, so its row offers the link actions directly.
 const toRow = (tenant) => ({
+  ...(tenant.companies?.length === 1
+    ? toLinkRow(tenant, tenant.companies[0])
+    : {}),
   tenant: tenant.Tenant,
   domain: tenant.defaultDomainName,
+  defaultDomainName: tenant.defaultDomainName,
+  customerId: tenant.customerId,
   linkStatus: tenant.linkStatus,
   autotaskCompanies: tenant.companyNames,
   contracts: tenant.contractNames,
+  linkCount: tenant.companies?.length ?? 0,
   userServices: join(tenant.companies?.flatMap((c) => c.userServiceIds ?? [])),
   pcServices: join(tenant.companies?.flatMap((c) => c.pcServiceIds ?? [])),
   userLicenses: join(tenant.companies?.flatMap((c) => c.userSkuIds ?? [])),
-  customerId: tenant.customerId,
 })
+
+const offCanvas = {
+  size: 'xl',
+  extendedInfoFields: [
+    'tenant',
+    'domain',
+    'linkStatus',
+    'autotaskCompanies',
+    'contracts',
+  ],
+  children: (row) => (
+    <CippContractReviewTenantLinks customerId={row.customerId} />
+  ),
+}
 
 const Page = () => (
   <CippTablePage
@@ -32,18 +58,8 @@ const Page = () => (
       'pcServices',
     ]}
     dataMap={toRow}
-    offCanvas={{
-      extendedInfoFields: [
-        'tenant',
-        'domain',
-        'linkStatus',
-        'autotaskCompanies',
-        'contracts',
-        'userServices',
-        'pcServices',
-        'userLicenses',
-      ],
-    }}
+    actions={[addLinkAction, ...linkActions]}
+    offCanvas={offCanvas}
     offCanvasOnRowClick
   />
 )
