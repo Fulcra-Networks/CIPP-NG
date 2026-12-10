@@ -1,12 +1,12 @@
 function Push-ContractReviewTenant {
     <#
     .SYNOPSIS
-        Contract Review for one tenant: User Service Review, PC Service Review, Devices not on contract and Microsoft License Review.
+        Contract Review for one tenant: User Service Review, PC Service Review, Devices not on contract, Microsoft License Review and Group License Review.
     .DESCRIPTION
         Reviews every enabled Autotask company linked to the tenant together, so companies sharing a tenant are
         compared against one set of licensed users and one set of N-central workstations. Contract units are read as of the run's compare date, with the
         units in effect today shown when they differ. A company with only Microsoft contracts takes part in the Microsoft
-        License Review alone. Writes the tenant's findings in one batch; a failure becomes an
+        License Review and Group License Review alone. Writes the tenant's findings in one batch; a failure becomes an
         Error finding for the tenant.
     .FUNCTIONALITY
         Entrypoint
@@ -48,6 +48,7 @@ function Push-ContractReviewTenant {
                 UserServiceIds     = @(foreach ($Id in @(if ($Link.userServiceIds) { ConvertFrom-Json -InputObject $Link.userServiceIds })) { [long]$Id })
                 PcServiceIds       = @(foreach ($Id in @(if ($Link.pcServiceIds) { ConvertFrom-Json -InputObject $Link.pcServiceIds })) { [long]$Id })
                 UserSkuIds         = if ($SkuIds.Count) { $SkuIds } else { @($DefaultSkuId) }
+                GroupServices      = @(foreach ($Entry in @(if ($Link.groupServices) { ConvertFrom-Json -InputObject $Link.groupServices })) { [pscustomobject]@{ ServiceId = [long]$Entry.serviceId; ServiceName = "$($Entry.serviceName)"; Groups = @($Entry.groups) } })
                 NcentralId         = "$($Link.ncentralCustomerId)".Trim()
                 AdminAccounts      = @(if ($Link.adminAccounts) { ConvertFrom-Json -InputObject $Link.adminAccounts })
                 SharedAccounts     = @(if ($Link.sharedAccounts) { ConvertFrom-Json -InputObject $Link.sharedAccounts })
@@ -462,6 +463,17 @@ function Push-ContractReviewTenant {
             Write-LogMessage -API 'ContractReview' -tenant $Scope -message "The Microsoft License Review failed for $($Scope): $($ErrorMessage.NormalizedError)" -sev Error -LogData $ErrorMessage
             $Findings.Add((New-ContractReviewFinding -RunId $RunId -Section 'Microsoft License Review' -Scope $Scope -TenantId $CustomerId -Subject $CustomerId `
                         -CheckId 'MicrosoftReviewFailed' -Check 'Review failed' -Status Error -Detail "$($ErrorMessage.NormalizedError)" `
+                        -Action 'Run the review again. If it fails again, check the logbook and the Autotask integration.'))
+        }
+
+        try {
+            $CacheReported = $Findings.Where({ $_.checkId -eq 'GroupsCache' }, 'First').Count -gt 0
+            foreach ($Finding in @(Get-ContractReviewGroupFindings -RunId $RunId -Tenant $Tenant -Companies $AllCompanies -CompareDate $CompareDate -Today $Today -CacheReported:$CacheReported)) { $Findings.Add($Finding) }
+        } catch {
+            $ErrorMessage = Get-CippException -Exception $_
+            Write-LogMessage -API 'ContractReview' -tenant $Scope -message "The Group License Review failed for $($Scope): $($ErrorMessage.NormalizedError)" -sev Error -LogData $ErrorMessage
+            $Findings.Add((New-ContractReviewFinding -RunId $RunId -Section 'Group License Review' -Scope $Scope -TenantId $CustomerId -Subject $CustomerId `
+                        -CheckId 'GroupReviewFailed' -Check 'Review failed' -Status Error -Detail "$($ErrorMessage.NormalizedError)" `
                         -Action 'Run the review again. If it fails again, check the logbook and the Autotask integration.'))
         }
     }

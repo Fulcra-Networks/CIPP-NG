@@ -32,6 +32,7 @@ function Get-ContractReviewMicrosoftFindings {
     $Contracts = [ordered]@{}
     $Covered = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $LinkServices = [System.Collections.Generic.HashSet[long]]::new()
+    $GroupBilled = [System.Collections.Generic.HashSet[long]]::new()
     $HasUserServices = $false
     $HasMicrosoft = $false
     foreach ($Company in $Companies) {
@@ -41,6 +42,7 @@ function Get-ContractReviewMicrosoftFindings {
             foreach ($Id in @($Company.UserServiceIds; $Company.PcServiceIds)) { [void]$LinkServices.Add($Id) }
             if ($Company.UserServiceIds.Count) { $HasUserServices = $true }
         }
+        foreach ($Entry in $Company.GroupServices) { [void]$GroupBilled.Add($Entry.ServiceId); [void]$LinkServices.Add($Entry.ServiceId) }
         foreach ($Contract in $Company.MicrosoftContracts) {
             $Contracts["$($Contract.Id)"] = @{ Id = $Contract.Id; Name = $Contract.Name; CompanyId = $Company.CompanyId; Microsoft = $true }
             $HasMicrosoft = $true
@@ -51,7 +53,7 @@ function Get-ContractReviewMicrosoftFindings {
     if (-not $HasMicrosoft) {
         New-ContractReviewFinding @Common -Subject $CustomerId -CheckId 'MicrosoftLicenseNoContract' -Check 'No Microsoft contract on the link' -Status Info `
             -Detail "The tenant's Microsoft licenses were not compared with its contracts." `
-            -Action "If this client is billed for Microsoft licenses, add the contract under Microsoft contracts on the tenant's Contract Review link."
+            -Action "If this client is billed for Microsoft licenses, add the contract under Microsoft and software contracts on the tenant's Contract Review link."
         return
     }
 
@@ -69,6 +71,13 @@ function Get-ContractReviewMicrosoftFindings {
     $Mapping = @{}
     foreach ($Sku in $Products.Defaults.Keys) { $Mapping[$Sku] = $Products.Defaults[$Sku] }
     if ($Products.Tenants.ContainsKey($CustomerId)) { foreach ($Sku in $Products.Tenants[$CustomerId].Keys) { $Mapping[$Sku] = $Products.Tenants[$CustomerId][$Sku] } }
+    # A service billed by group is compared in Group License Review. A product it alone bills is left out.
+    foreach ($Sku in @($Mapping.Keys)) {
+        $Entry = $Mapping[$Sku]
+        if ($Entry.notBilled -or -not @($Entry.services.id).Where({ $GroupBilled.Contains($_) }, 'First').Count) { continue }
+        $Mapping[$Sku] = [pscustomobject]@{ name = $Entry.name; notBilled = $false; reason = ''; services = @($Entry.services.Where({ -not $GroupBilled.Contains($_.id) })) }
+        if (-not $Mapping[$Sku].services.Count) { [void]$Covered.Add($Sku) }
+    }
     $ServiceNames = @{}
     $MappedServices = [System.Collections.Generic.HashSet[long]]::new()
     foreach ($Entry in $Mapping.Values) { foreach ($Service in $Entry.services) { [void]$MappedServices.Add($Service.id); $ServiceNames["$($Service.id)"] = $Service.name } }
@@ -197,6 +206,6 @@ function Get-ContractReviewMicrosoftFindings {
         $Result = $Common + @{}
         $Result.CompanyId = "$($Line.Contract.CompanyId)"
         New-ContractReviewFinding @Result -Subject "$($Line.Contract.Id)|$Id" -CheckId 'MicrosoftServiceUnmapped' -Check "$($ServiceNames["$Id"]): no product mapped" -Status Review -Actual $Line.Next `
-            -Detail "On $($Line.Contract.Name)." -Action 'Map a Microsoft product to this service, or mark the service as not a Microsoft license, on the Products tab.'
+            -Detail "On $($Line.Contract.Name)." -Action "Map a Microsoft product to this service or mark the service as not a Microsoft license, on the Products tab. If it is billed for the members of a group, add it under Services billed by group on the tenant's Contract Review link."
     }
 }
