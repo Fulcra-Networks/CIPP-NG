@@ -5,6 +5,7 @@ export const sections = [
   'PC Service Review',
   'Devices not on contract',
   'License Review',
+  'Microsoft License Review',
 ]
 
 export const statuses = ['Mismatch', 'Review', 'Error', 'Info', 'OK']
