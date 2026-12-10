@@ -5,7 +5,7 @@ function Invoke-ListAzureBillingAutotask {
     .ROLE
         CIPP.Extension.Read
     .DESCRIPTION
-        Lists the Autotask records Azure Billing and Contract Review link to: active customer companies, a company's active recurring contracts, the billing codes Azure charges can use, or active services.
+        Lists the Autotask records Azure Billing and Contract Review link to: active customer companies, a company's active recurring contracts, the billing codes Azure charges can use, or services (every active service, or the services on one contract).
     #>
     [CmdletBinding()]
     param($Request, $TriggerMetadata)
@@ -14,6 +14,11 @@ function Invoke-ListAzureBillingAutotask {
 
     # Autotask company id, for type contracts.
     $CompanyId = $Request.Query.companyId -as [long]
+    # Autotask contract id, for type services: only the services on that contract.
+    $ContractId = $Request.Query.contractId -as [long]
+    if ($Request.Query.contractId -and -not ($ContractId -gt 0)) {
+        return ([HttpResponseContext]@{ StatusCode = [HttpStatusCode]::BadRequest; Body = @{ Results = 'contractId must be an Autotask contract id.' } })
+    }
     $Type = "$($Request.Query.type)"
     if ($Type -eq 'contracts' -and -not $CompanyId) {
         return ([HttpResponseContext]@{ StatusCode = [HttpStatusCode]::BadRequest; Body = @{ Results = 'companyId is required for contracts.' } })
@@ -25,7 +30,10 @@ function Invoke-ListAzureBillingAutotask {
             'companies' { @(Get-AutotaskCompanies) | ForEach-Object { [pscustomobject]@{ id = $_.id; name = $_.companyName } } }
             'contracts' { @(Get-AutotaskCompanyContracts -CompanyId $CompanyId) | ForEach-Object { [pscustomobject]@{ id = $_.id; name = $_.contractName ?? $_.name } } }
             'billingcodes' { @(Get-AutotaskBillingCodes) | ForEach-Object { [pscustomobject]@{ id = $_.id; name = $_.name } } }
-            'services' { foreach ($Service in Get-AutotaskServices) { [pscustomobject]@{ id = $Service.id; name = $Service.name } } }
+            'services' {
+                if ($ContractId) { Get-AutotaskContractServices -ContractId $ContractId }
+                else { foreach ($Service in Get-AutotaskServices) { [pscustomobject]@{ id = $Service.id; name = $Service.name } } }
+            }
             default { throw [System.ArgumentException]::new('type must be companies, contracts, billingcodes or services.') }
         }
         $Rows = @($Rows)

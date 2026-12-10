@@ -9,6 +9,7 @@ BeforeAll {
         Get-ChildItem (Join-Path $BackendRoot 'Modules/CippExtensions/Public/ContractReview') -Filter *.ps1
         Get-ChildItem (Join-Path $BackendRoot 'Modules/CippExtensions/Private/ContractReview') -Filter *.ps1
         Get-ChildItem (Join-Path $BackendRoot 'Modules/CIPPHTTP/Public/Entrypoints/HTTP Functions/Tools/Contract-Review') -Filter *.ps1
+        Get-Item (Join-Path $BackendRoot 'Modules/CIPPHTTP/Public/Entrypoints/HTTP Functions/Tools/Azure-Billing/Invoke-ListAzureBillingAutotask.ps1')
     )
 
     function Get-CIPPTable { param([string]$TableName) @{ Context = $TableName } }
@@ -591,6 +592,65 @@ Describe 'Contract Review endpoints' {
         (Invoke-ListNcentralCustomers -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Query = [pscustomobject]@{} })).StatusCode | Should -Be 500
     }
 
+    It 'reads the settings with the default device classes and the category ids as numbers' {
+        Mock Get-CIPPAzDataTableEntity { [pscustomobject]@{ config = '{"ContractReview":{"ciCategoryIds":"7, 8","licenseNotes":[{"match":"*Storage*","note":"Not per user."},{"match":"","note":"dropped"}]}}' } }
+        $Response = Invoke-ListContractReviewSettings -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Query = [pscustomobject]@{} })
+        $Response.StatusCode | Should -Be 200
+        $Response.Body.ciCategoryIds | Should -Be @(7, 8)
+        @($Response.Body.licenseNotes).Count | Should -Be 1
+        $Response.Body.sopUrl | Should -Be ''
+        $Response.Body.ncentralDeviceClasses | Should -Be @('Workstations - Windows', 'Laptop - Windows')
+        Mock Get-CIPPAzDataTableEntity {}
+        $Response = Invoke-ListContractReviewSettings -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Query = [pscustomobject]@{} })
+        $Response.StatusCode | Should -Be 200
+        ConvertTo-Json -InputObject $Response.Body -Compress | Should -BeLike '*"ciCategoryIds":`[`]*"licenseNotes":`[`]*'
+    }
+
+    It 'saves only the Contract Review settings and keeps the other integrations' {
+        Mock Get-CIPPAzDataTableEntity { [pscustomobject]@{ config = '{"NCentral":{"Enabled":true,"ApiHost":"rmm.example.com"},"ContractReview":{"ciCategoryIds":"1","APIKey":"SentToKeyVault"}}' } }
+        $Body = [pscustomobject]@{
+            ciCategoryIds         = @(7, [pscustomobject]@{ value = 8; label = '8' }, 7)
+            licenseNotes          = @([pscustomobject]@{ match = ' *Storage* '; note = 'Not per user.' }, [pscustomobject]@{ match = ''; note = '' })
+            sopUrl                = 'https://docs.example/sop'
+            ncentralDeviceClasses = @('Laptop - Windows', [pscustomobject]@{ value = 'Workstations - Mac' })
+        }
+        $Response = Invoke-ExecContractReviewSettings -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Body = $Body })
+        $Response.StatusCode | Should -Be 200
+        $Saved = $script:Written[0].config | ConvertFrom-Json
+        $Saved.NCentral.ApiHost | Should -Be 'rmm.example.com'
+        $Saved.ContractReview.APIKey | Should -Be 'SentToKeyVault'
+        $Saved.ContractReview.ciCategoryIds | Should -Be '7, 8'
+        @($Saved.ContractReview.licenseNotes).Count | Should -Be 1
+        $Saved.ContractReview.licenseNotes[0].match | Should -Be '*Storage*'
+        $Saved.ContractReview.sopUrl | Should -Be 'https://docs.example/sop'
+        $Saved.ContractReview.ncentralDeviceClasses | Should -Be @('Laptop - Windows', 'Workstations - Mac')
+    }
+
+    It 'refuses settings with a bad category id, a note without a pattern or a non-https SOP link' {
+        Mock Get-CIPPAzDataTableEntity {}
+        foreach ($Body in @(
+                [pscustomobject]@{ ciCategoryIds = 'seven' }
+                [pscustomobject]@{ licenseNotes = @([pscustomobject]@{ match = ''; note = 'No pattern.' }) }
+                [pscustomobject]@{ sopUrl = 'http://docs.example/sop' }
+                [pscustomobject]@{ sopUrl = 'https://user:secret@docs.example/sop' }
+            )) {
+            (Invoke-ExecContractReviewSettings -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Body = $Body })).StatusCode | Should -Be 400
+        }
+        $script:Written.Count | Should -Be 0
+    }
+
+    It 'lists the services on one contract for the picker, and refuses a contract id that is not a number' {
+        Mock Get-AutotaskContractServices { [pscustomobject]@{ id = 301; name = 'Managed PC' }; [pscustomobject]@{ id = 201; name = 'Managed User' } }
+        Mock Get-AutotaskServices {}
+        $Response = Invoke-ListAzureBillingAutotask -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Query = [pscustomobject]@{ type = 'services'; contractId = '5001' } })
+        $Response.StatusCode | Should -Be 200
+        $Response.Body[0].name | Should -Be 'Managed PC'
+        $Response.Body.Count | Should -Be 2
+        Should -Invoke Get-AutotaskContractServices -Times 1 -ParameterFilter { $ContractId -eq 5001 }
+        Should -Invoke Get-AutotaskServices -Times 0
+        (Invoke-ListAzureBillingAutotask -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Query = [pscustomobject]@{ type = 'services'; contractId = 'abc' } })).StatusCode | Should -Be 400
+    }
+
     It 'answers 404 when removing a link that does not exist' {
         Mock Get-Tenants { [pscustomobject]@{ customerId = $script:TenantId; displayName = 'Contoso' } }
         Mock Get-CIPPAzDataTableEntity {}
@@ -611,6 +671,29 @@ Describe 'Get-AutotaskContractServiceUnits' {
         ($Filter | Where-Object field -EQ 'serviceID').value | Should -Be @(201, 202)
         ($Filter | Where-Object field -EQ 'endDate').value | Should -Be '2030-03-10'
         ($Filter | Where-Object field -EQ 'startDate').value | Should -Be '2030-04-01'
+    }
+}
+
+Describe 'Get-AutotaskContractServices' {
+    It 'reads the contract services and names them from the services' {
+        Mock Get-AutotaskToken {}
+        Mock Get-AutotaskAPIResource { $script:Query = $SearchQuery; [pscustomobject]@{ id = 1; contractID = 5001; serviceID = 201 }; [pscustomobject]@{ id = 2; contractID = 5001; serviceID = 201 }; [pscustomobject]@{ id = 3; contractID = 5001; serviceID = 301 } }
+        Mock Get-AutotaskServices { [pscustomobject]@{ id = 201; name = 'Managed User'; isActive = $true }; [pscustomobject]@{ id = 301; name = 'Managed PC'; isActive = $true } }
+        $Rows = @(Get-AutotaskContractServices -ContractId 5001)
+        $Rows.Count | Should -Be 2
+        $Rows[0].PSObject.Properties.Name | Should -Be @('id', 'name')
+        Should -Invoke Get-AutotaskServices -Times 1 -ParameterFilter { ($Ids -join ',') -eq '201,301' }
+        $Filter = @(($script:Query | ConvertFrom-Json).filter)
+        $Filter[0].field | Should -Be 'contractID'
+        $Filter[0].value | Should -Be 5001
+    }
+
+    It 'returns nothing for a contract without services' {
+        Mock Get-AutotaskToken {}
+        Mock Get-AutotaskAPIResource {}
+        Mock Get-AutotaskServices {}
+        @(Get-AutotaskContractServices -ContractId 5001).Count | Should -Be 0
+        Should -Invoke Get-AutotaskServices -Times 0
     }
 }
 
