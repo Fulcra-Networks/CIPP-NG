@@ -4,6 +4,7 @@ export const sections = [
   'User Service Review',
   'PC Service Review',
   'Devices not on contract',
+  'Device Review',
   'License Review',
   'Microsoft License Review',
   'Group License Review',

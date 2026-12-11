@@ -24,7 +24,7 @@ function Invoke-ListContractReviewFindings {
         if (-not $Run) {
             return ([HttpResponseContext]@{ StatusCode = [HttpStatusCode]::NotFound; Body = @{ Results = "There is no contract review run $RunId." } })
         }
-        $SectionOrder = @{ 'User Service Review' = 1; 'PC Service Review' = 2; 'Devices not on contract' = 3; 'License Review' = 4; 'Microsoft License Review' = 5; 'Group License Review' = 6 }
+        $SectionOrder = @{ 'User Service Review' = 1; 'PC Service Review' = 2; 'Devices not on contract' = 3; 'Device Review' = 4; 'License Review' = 5; 'Microsoft License Review' = 6; 'Group License Review' = 7 }
         $FindingTable = Get-CIPPTable -TableName 'ContractReviewFindings'
         $Rows = foreach ($Finding in @(Get-CIPPAzDataTableEntity @FindingTable -Filter "PartitionKey eq '$RunId'")) {
             [pscustomobject]@{

@@ -1,5 +1,5 @@
 # Pester tests for Contract Review: units by date, the tenant checks (User Service, PC Service, Devices not on
-# contract, with the N-central comparison), the License Review, the Microsoft and Group License Reviews, the run's post-execution and the endpoints' guards.
+# contract, with the N-central comparison, and the Device Review), the License Review, the Microsoft and Group License Reviews, the run's post-execution and the endpoints' guards.
 # All data is made up.
 
 BeforeAll {
@@ -23,6 +23,7 @@ BeforeAll {
     function Get-AutotaskAPIResource { [CmdletBinding()] param($Resource, $SearchQuery) }
     function Get-AzureBillingAutotaskNames { param($CompanyId, $ContractId) }
     function Get-CIPPLicenseSkuName { param($SkuIds, $TenantFilter) }
+    function New-GraphGetRequest { [CmdletBinding()] param($uri, $tenantid) }
     function Get-NcentralDevices { param($Configuration, $OrgUnitId) }
     function Get-NcentralCustomers { param($Configuration) }
     function Start-CIPPOrchestrator { param($InputObject) }
@@ -90,10 +91,12 @@ BeforeAll {
         [pscustomobject]@{ PartitionKey = $script:Domain; RowKey = "Users-$Id"; Data = ($User | ConvertTo-Json -Depth 5 -Compress) }
     }
     function New-Ci {
-        param([long]$Id, [long]$ServiceId = 301, [bool]$Active = $true, [string]$Serial = '', $Spare, [string]$NcId)
+        param([long]$Id, [long]$ServiceId = 301, [bool]$Active = $true, [string]$Serial = '', $Spare, [string]$NcId, [long]$CompanyId = 1001, $ContractServiceId, [string]$Title)
         [pscustomobject]@{
             id                = $Id
-            referenceTitle    = "PC-$Id"
+            referenceTitle    = if ($Title) { $Title } else { "PC-$Id" }
+            companyID         = $CompanyId
+            contractServiceID = $ContractServiceId
             serviceID         = $ServiceId
             isActive          = $Active
             serialNumber      = $Serial
@@ -118,7 +121,7 @@ Describe 'Push-ContractReviewTenant' {
         $script:UnitRows = @(New-UnitRow 201 '2030-03-01' '2030-04-30' 4; New-UnitRow 301 '2030-03-01' '2030-04-30' 2)
         $script:Groups = @(New-GroupRow 'Licensed users' @('u1', 'u2', 'u3', 'u4'))
         $script:CacheTimestamp = [datetimeoffset]::UtcNow.AddHours(-2)
-        $script:ServiceCis = @(New-Ci 1 -Serial 'SN1'; New-Ci 2 -Serial 'SN2')
+        $script:ServiceCis = @(New-Ci 1 -Serial 'SN01'; New-Ci 2 -Serial 'SN02')
         $script:LooseCis = @()
         $script:NcDevices = @()
         Mock Write-LogMessage {}
@@ -135,7 +138,22 @@ Describe 'Push-ContractReviewTenant' {
             elseif ($Type -eq 'Users') { $script:Users }
             else { $script:Groups }
         }
-        Mock Get-AutotaskConfigurationItems { if ($CompanyId -ne 1001) { return } if ($NoContract) { $script:LooseCis } else { $script:ServiceCis } }
+        # Configuration items of other kinds, and of other companies.
+        $script:OtherCis = @()
+        $script:Autopilot = $null
+        Mock Get-AutotaskConfigurationItems {
+            $All = @($script:ServiceCis; $script:LooseCis; $script:OtherCis).Where({ $_.companyID -eq $CompanyId })
+            if ($HasSerial) { $All.Where({ $_.serialNumber }) }
+            elseif ($NoContract) { @($script:LooseCis).Where({ $_.companyID -eq $CompanyId }) }
+            else { @($script:ServiceCis).Where({ $_.companyID -eq $CompanyId }) }
+        }
+        Mock Get-AutotaskConfigurationItemsBySerial { @($script:ServiceCis; $script:LooseCis; $script:OtherCis).Where({ $_.serialNumber -and $Serials -contains $_.serialNumber.Trim() }) }
+        Mock Get-AutotaskCompanyNames { @{ '2002' = 'Fabrikam' } }
+        # Unless a test says otherwise, every active configuration item on the PC services is in Autopilot.
+        Mock New-GraphGetRequest {
+            $List = if ($null -ne $script:Autopilot) { $script:Autopilot } else { @($script:ServiceCis).Where({ $_.isActive }).ForEach({ $_.serialNumber }).Where({ $_ }) }
+            foreach ($Serial in $List) { [pscustomobject]@{ id = "ap-$Serial"; serialNumber = $Serial; model = 'Model X' } }
+        }
         Mock Add-CIPPAzDataTableEntity { foreach ($Row in @($Entity)) { $script:Written.Add($Row) } }
     }
 
@@ -448,12 +466,12 @@ Describe 'Push-ContractReviewTenant' {
     }
 
     Context 'Devices not on contract' {
-        It 'classifies by the Spare field and finds the duplicate of a contract CI' {
+        It 'classifies by the Spare field, and leaves the duplicate of a contract CI to the Device Review' {
             $script:LooseCis = @(
                 New-Ci 11 -Spare '1'
                 New-Ci 12 -Spare $null
                 New-Ci 13 -Spare '0'
-                New-Ci 14 -Serial 'SN1' -Spare $null
+                New-Ci 14 -Serial 'SN01' -Spare $null
             )
             Invoke-TenantReview
             $Devices = @{}
@@ -464,9 +482,8 @@ Describe 'Push-ContractReviewTenant' {
             $Devices['12'].check | Should -Be 'Contoso Ltd: Spare field empty'
             $Devices['13'].status | Should -Be 'Mismatch'
             $Devices['13'].check | Should -Be 'Contoso Ltd: active, not spare, not on contract'
-            $Devices['14'].status | Should -Be 'Review'
-            $Devices['14'].check | Should -Be 'Contoso Ltd: possible duplicate CI'
-            $Devices['14'].detail | Should -BeLike 'Same serial as PC-1 (CI 1, serial SN1)*'
+            $Devices.ContainsKey('14') | Should -BeFalse
+            $script:Written.Where({ $_.checkId -eq 'DuplicateSerial' })[0].subject | Should -Be 'SN01'
         }
 
         It 'flags a spare whose RMM device id is stale (B1a)' {
@@ -492,6 +509,186 @@ Describe 'Push-ContractReviewTenant' {
             $Devices['13'].detail | Should -Be 'Spare=Yes; in N-central: no.'
             $Devices['14'].check | Should -Be 'Contoso Ltd: Spare field empty'
             $Devices['14'].detail | Should -Be 'Spare=empty; in N-central: yes.'
+        }
+    }
+
+    Context 'Device Review' {
+        BeforeAll {
+            function Get-DeviceRows { param([string]$CheckId = '*') @($script:Written.Where({ $_.section -eq 'Device Review' -and $_.checkId -like $CheckId })) }
+        }
+
+        It 'is OK when every Autopilot device is an active CI on a PC service, in any case and with spaces' {
+            $script:ServiceCis = @(New-Ci 1 -Serial ' sn01 '; New-Ci 2 -Serial 'SN02')
+            $script:Autopilot = @('SN01', 'sn02')
+            Invoke-TenantReview
+            $Rows = @(Get-DeviceRows)
+            $Rows.Count | Should -Be 1
+            $Rows[0].checkId | Should -Be 'DevicesMatch'
+            $Rows[0].status | Should -Be 'OK'
+            $Rows[0].actual | Should -Be 2
+            Should -Invoke New-GraphGetRequest -Times 1 -Exactly -ParameterFilter { $tenantid -eq $script:Domain -and $uri -like '*windowsAutopilotDeviceIdentities*' }
+        }
+
+        It 'reports an Error when Autopilot cannot be read (<Case>), compares nothing with it, and still finds duplicates' -ForEach @(
+            @{ Case = 'forbidden'; Reply = { throw 'Forbidden' }; Detail = '*: Forbidden' }
+            @{ Case = 'not a list'; Reply = { 'unexpected' }; Detail = '*something other than a list*' }
+        ) {
+            Mock New-GraphGetRequest $Reply
+            $script:ServiceCis = @(New-Ci 1 -Serial 'SN01'; New-Ci 2 -Serial 'SN02')
+            $script:LooseCis = @(New-Ci 14 -Serial 'SN01')
+            Invoke-TenantReview
+            $Read = @(Get-DeviceRows 'AutopilotRead')
+            $Read.Count | Should -Be 1
+            $Read[0].status | Should -Be 'Error'
+            $Read[0].detail | Should -BeLike $Detail
+            (Get-DeviceRows).checkId | Sort-Object | Should -Be @('AutopilotRead', 'DuplicateSerial')
+            $script:Written.Where({ $_.checkId -eq 'PcServiceUnits' })[0].status | Should -Be 'OK'
+        }
+
+        It 'reports a tenant with no Autopilot devices once, not once for every PC' {
+            $script:Autopilot = @()
+            Invoke-TenantReview
+            $Rows = @(Get-DeviceRows)
+            $Rows.Count | Should -Be 1
+            $Rows[0].checkId | Should -Be 'AutopilotEmpty'
+            $Rows[0].expected | Should -Be 2
+        }
+
+        It 'finds an Autopilot device whose CI is inactive' {
+            $script:Autopilot = @('SN01', 'SN02', 'SN09')
+            $script:OtherCis = @(New-Ci 9 -ServiceId 0 -Active $false -Serial 'SN09')
+            Invoke-TenantReview
+            $Rows = @(Get-DeviceRows)
+            $Rows.Count | Should -Be 1
+            $Rows[0].checkId | Should -Be 'AutopilotInactiveCi'
+            $Rows[0].status | Should -Be 'Review'
+            $Rows[0].subject | Should -Be 'SN09'
+            $Rows[0].detail | Should -BeLike 'PC-9 (CI 9, Contoso Ltd, inactive, not on contract). Model: Model X.*'
+        }
+
+        It 'reports an inactive CI on contract that is still in Autopilot once' {
+            $script:ServiceCis = @(New-Ci 1 -Serial 'SN01'; New-Ci 2 -Serial 'SN02'; New-Ci 3 -Serial 'SN03' -Active $false)
+            $script:Autopilot = @('SN01', 'SN02', 'SN03')
+            Invoke-TenantReview
+            @(Get-DeviceRows 'AutopilotInactiveCi')[0].check | Should -Be 'Autopilot device with an inactive configuration item on contract'
+            $script:Written.Where({ $_.checkId -eq 'PcServiceInactiveCi' }).Count | Should -Be 0
+        }
+
+        It 'finds an Autopilot device with no CI' {
+            $script:Autopilot = @('SN01', 'SN02', 'SN09')
+            Invoke-TenantReview
+            $Rows = @(Get-DeviceRows)
+            $Rows.Count | Should -Be 1
+            $Rows[0].checkId | Should -Be 'AutopilotNoCi'
+            $Rows[0].status | Should -Be 'Mismatch'
+            $Rows[0].actual | Should -Be 'serial SN09'
+        }
+
+        It 'says so when the CI is under another company' {
+            $script:Autopilot = @('SN01', 'SN02', 'SN09')
+            $script:OtherCis = @(New-Ci 9 -ServiceId 0 -Serial 'SN09' -CompanyId 2002)
+            Invoke-TenantReview
+            $Rows = @(Get-DeviceRows)
+            $Rows.Count | Should -Be 1
+            $Rows[0].checkId | Should -Be 'AutopilotNoCi'
+            $Rows[0].detail | Should -BeLike 'PC-9 (CI 9, Fabrikam, active, not on contract).*'
+        }
+
+        It 'reports a contract CI with the same name and a <Case> serial number together with the device' -ForEach @(@{ Case = 'wrong'; Serial = 'TYPO' }, @{ Case = 'blank'; Serial = '' }) {
+            $script:ServiceCis = @(New-Ci 1 -Serial 'SN01'; New-Ci 2 -Serial $Serial -Title 'LAPTOP-2')
+            $script:Autopilot = @('SN01', 'SN02')
+            Mock Get-CIPPDbItem -ParameterFilter { $Type -eq 'ManagedDevices' } {
+                if ($CountsOnly) { [pscustomobject]@{ RowKey = 'ManagedDevices-Count'; Timestamp = [datetimeoffset]'2030-03-09T01:00:00Z' } }
+                else { [pscustomobject]@{ RowKey = 'ManagedDevices-x'; Data = '{"deviceName":"Laptop-2","serialNumber":"SN02","lastSyncDateTime":"2030-03-08T10:00:00Z"}' } }
+            }
+            Invoke-TenantReview
+            $Rows = @(Get-DeviceRows)
+            $Rows.Count | Should -Be 1
+            $Rows[0].checkId | Should -Be 'AutopilotNoCi'
+            $Rows[0].actual | Should -Be 'Laptop-2, serial SN02'
+            $Rows[0].detail | Should -BeLike 'CI 2 on the contract has the same name*In Intune as Laptop-2, last synced 2030-03-08.'
+        }
+
+        It 'reports the RMM duplicate (inactive on contract, active off contract) once, with its fix' {
+            $script:ServiceCis = @(New-Ci 1 -Serial 'SN01'; New-Ci 2 -Serial 'SN02'; New-Ci 3 -Serial 'SN03' -Active $false -ContractServiceId 7)
+            $script:LooseCis = @(New-Ci 4 -ServiceId 0 -Serial 'sn03 ')
+            $script:Autopilot = @('SN01', 'SN02', 'SN03')
+            Invoke-TenantReview
+            $Rows = @(Get-DeviceRows)
+            $Rows.Count | Should -Be 1
+            $Rows[0].checkId | Should -Be 'DuplicateSerial'
+            $Rows[0].status | Should -Be 'Review'
+            $Rows[0].check | Should -Be 'Duplicate serial: the contract is on the inactive CI'
+            $Rows[0].action | Should -Be 'Move the contract service and contact from CI 3 to CI 4, the active one, then take the serial number off the inactive CI.'
+            $script:Written.Where({ $_.checkId -in 'PcServiceInactiveCi', 'DeviceNotOnContract' }).Count | Should -Be 0
+        }
+
+        It 'finds two active CIs with one serial number' {
+            $script:ServiceCis = @(New-Ci 1 -Serial 'SN01'; New-Ci 2 -Serial 'SN01')
+            Invoke-TenantReview
+            $Rows = @(Get-DeviceRows)
+            $Rows.Count | Should -Be 1
+            $Rows[0].status | Should -Be 'Mismatch'
+            $Rows[0].check | Should -Be 'Duplicate serial: 2 active'
+        }
+
+        It 'still reports an off-contract CI when its inactive duplicate is off contract too' {
+            $script:LooseCis = @(New-Ci 4 -ServiceId 0 -Serial 'SN03' -Spare '0')
+            $script:OtherCis = @(New-Ci 5 -ServiceId 0 -Serial 'SN03' -Active $false)
+            Invoke-TenantReview
+            @(Get-DeviceRows 'DuplicateSerial').Count | Should -Be 1
+            $script:Written.Where({ $_.checkId -eq 'DeviceNotOnContract' })[0].status | Should -Be 'Mismatch'
+        }
+
+        It 'ignores blank and placeholder serial numbers, and inactive items only, as duplicates' {
+            $script:ServiceCis = @(New-Ci 1 -Serial 'To Be Filled By O.E.M.'; New-Ci 2 -Serial 'to be filled by o.e.m.')
+            $script:OtherCis = @(New-Ci 5 -ServiceId 0 -Serial 'SN05' -Active $false; New-Ci 6 -ServiceId 0 -Serial 'SN05' -Active $false)
+            $script:Autopilot = @('SN08')
+            Invoke-TenantReview
+            @(Get-DeviceRows 'DuplicateSerial').Count | Should -Be 0
+            @(Get-DeviceRows 'ManagedPcNoSerial').Count | Should -Be 2
+        }
+
+        It 'finds a duplicate in another company, and leaves it to the linked company with the lowest id: <Owner>' -ForEach @(
+            @{ OtherId = 2002; Owner = 'this one'; Count = 1 }
+            @{ OtherId = 900; Owner = 'the other one'; Count = 0 }
+        ) {
+            $script:Links = @(New-Link)
+            Mock Get-CIPPAzDataTableEntity { if ($Filter) { $script:Links } else { $script:Links; New-Link -CompanyId $OtherId } }
+            $script:ServiceCis = @(New-Ci 1 -Serial 'SN01'; New-Ci 2 -Serial 'SN02' -Active $false)
+            $script:OtherCis = @(New-Ci 9 -Serial 'SN02' -CompanyId $OtherId)
+            Invoke-TenantReview
+            $Rows = @(Get-DeviceRows 'DuplicateSerial')
+            $Rows.Count | Should -Be $Count
+            if ($Count) { $Rows[0].check | Should -BeLike 'Duplicate serial in two or more companies:*' }
+            @(Get-DeviceRows 'AutopilotInactiveCi').Count | Should -Be 0
+            # The contract side stays visible when another tenant reports the duplicate.
+            $script:Written.Where({ $_.checkId -eq 'PcServiceInactiveCi' }).Count | Should -Be (1 - $Count)
+        }
+
+        It 'finds a managed PC that is not in Autopilot, and an Autopilot device on another contract service' {
+            $script:Autopilot = @('SN01', 'SN07', 'SN08')
+            $script:OtherCis = @(New-Ci 7 -ServiceId 999 -Serial 'SN07' -ContractServiceId 70; New-Ci 8 -ServiceId 0 -Serial 'SN08' -Spare '1')
+            Invoke-TenantReview
+            $Rows = @(Get-DeviceRows)
+            $Rows.Count | Should -Be 2
+            @(Get-DeviceRows 'ManagedPcNotInAutopilot')[0].actual | Should -Be 'PC-2 (CI 2, serial SN02)'
+            @(Get-DeviceRows 'ManagedPcNotInAutopilot')[0].status | Should -Be 'Mismatch'
+            @(Get-DeviceRows 'AutopilotNotOnPcService')[0].subject | Should -Be 'SN07'
+        }
+
+        It 'keeps the rest of the review when the Device Review fails' {
+            Mock Get-AutotaskConfigurationItemsBySerial { throw 'Autotask is unavailable' }
+            Invoke-TenantReview
+            @(Get-DeviceRows 'DeviceReviewFailed')[0].status | Should -Be 'Error'
+            $script:Written.Where({ $_.checkId -eq 'PcServiceUnits' })[0].status | Should -Be 'OK'
+            $script:Written.Where({ $_.checkId -eq 'TenantFailed' }).Count | Should -Be 0
+        }
+
+        It 'does not read Autopilot for a tenant without a managed contract' {
+            $script:Links = @(New-Link -ContractId 0)
+            Invoke-TenantReview
+            Should -Invoke New-GraphGetRequest -Times 0
         }
     }
 
@@ -587,6 +784,35 @@ Describe 'Push-ContractReviewTenant' {
         $Failed.status | Should -Be 'Error'
         $Failed.detail | Should -Be 'Autotask is unavailable'
         $Result.CustomerId | Should -Be $script:TenantId
+    }
+}
+
+Describe 'Device Review helpers' {
+    It 'reads <Raw> as <Expected>' -ForEach @(
+        @{ Raw = ' ab12-cd '; Expected = 'AB12-CD' }
+        @{ Raw = 'N/A'; Expected = $null }
+        @{ Raw = 'XY1'; Expected = $null }
+        @{ Raw = 'Default string'; Expected = $null }
+        @{ Raw = '0000000'; Expected = $null }
+        @{ Raw = '   '; Expected = $null }
+        @{ Raw = $null; Expected = $null }
+        @{ Raw = '1234567'; Expected = '1234567' }
+    ) {
+        Get-ContractReviewSerial $Raw | Should -Be $Expected
+    }
+
+    It 'reads the name of the own company, id 0' {
+        Mock Get-AutotaskAPIResource { [pscustomobject]@{ id = 0; companyName = 'Own Company' } }
+        (Get-AutotaskCompanyNames -Ids @(0))['0'] | Should -Be 'Own Company'
+    }
+
+    It 'looks up serial numbers in parts, and leaves out the ones that would break the query' {
+        $script:Queries = [System.Collections.Generic.List[object]]::new()
+        Mock Get-AutotaskAPIResource { $script:Queries.Add(($SearchQuery | ConvertFrom-Json)) }
+        Get-AutotaskConfigurationItemsBySerial -Serials @(@(1..31 | ForEach-Object { "SN$_" }); 'A&B')
+        $script:Queries.Count | Should -Be 2
+        @($script:Queries[0].filter[0].value).Count | Should -Be 30
+        @($script:Queries[1].filter[0].value) | Should -Be @('SN31')
     }
 }
 

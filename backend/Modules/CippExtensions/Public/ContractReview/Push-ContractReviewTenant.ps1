@@ -1,7 +1,7 @@
 function Push-ContractReviewTenant {
     <#
     .SYNOPSIS
-        Contract Review for one tenant: User Service Review, PC Service Review, Devices not on contract, Microsoft License Review and Group License Review.
+        Contract Review for one tenant: User Service Review, PC Service Review, Devices not on contract, Device Review, Microsoft License Review and Group License Review.
     .DESCRIPTION
         Reviews every enabled Autotask company linked to the tenant together, so companies sharing a tenant are
         compared against one set of licensed users and one set of N-central workstations. Contract units are read as of the run's compare date, with the
@@ -397,23 +397,14 @@ function Push-ContractReviewTenant {
             }
 
             # Devices not on contract
-            $CisBySerial = @{}
-            foreach ($Ci in $ServiceCis) {
-                if (-not $Ci.serialNumber) { continue }
-                $Serial = "$($Ci.serialNumber)"
-                if (-not $CisBySerial.ContainsKey($Serial)) { $CisBySerial[$Serial] = [System.Collections.Generic.List[object]]::new() }
-                $CisBySerial[$Serial].Add($Ci)
-            }
+            $LooseCis = [System.Collections.Generic.List[object]]::new()
             foreach ($Company in $Companies) {
                 foreach ($Ci in @(Get-AutotaskConfigurationItems -CompanyId $Company.CompanyId -NoContract -CategoryIds $CategoryIds)) {
+                    $LooseCis.Add($Ci)
                     $Spare = $null
                     $NcId = $null
                     foreach ($Udf in @($Ci.userDefinedFields)) {
                         if ($Udf.name -eq 'Spare') { $Spare = $Udf.value } elseif ($Udf.name -eq 'N-central Device ID') { $NcId = "$($Udf.value)".Trim() }
-                    }
-                    $Twin = $null
-                    if ($Ci.serialNumber -and $CisBySerial.ContainsKey("$($Ci.serialNumber)")) {
-                        foreach ($Candidate in $CisBySerial["$($Ci.serialNumber)"]) { if ("$($Candidate.id)" -ne "$($Ci.id)") { $Twin = $Candidate; break } }
                     }
                     $SpareText = if ($null -eq $Spare -or "$Spare" -eq '') { 'empty' } elseif ("$Spare" -eq '1') { 'Yes' } else { 'No' }
                     $InNc = $null -ne $NcDeviceIds -and $NcId -and $NcDeviceIds.Contains($NcId)
@@ -423,11 +414,7 @@ function Push-ContractReviewTenant {
                         Subject = "$($Ci.id)"; CheckId = 'DeviceNotOnContract'
                         Actual = "$($Ci.referenceTitle) (CI $($Ci.id)$(if ($Ci.serialNumber) { ", serial $($Ci.serialNumber)" }))"
                     }
-                    if ($Twin) {
-                        $Findings.Add((New-ContractReviewFinding @Common -Check "$($Company.CompanyName): possible duplicate CI" -Status Review `
-                                    -Detail "Same serial as $($Twin.referenceTitle) (CI $($Twin.id), serial $($Twin.serialNumber)), which is on the contract (active: $([bool]$Twin.isActive)). This is a typical duplicate from an RMM import." `
-                                    -Action 'Keep one CI: move the contract service and contact to the CI that your RMM tool updates, then deactivate the other.'))
-                    } elseif ($SpareText -eq 'Yes' -and $null -ne $NcDeviceIds -and $NcId -and -not $InNc) {
+                    if ($SpareText -eq 'Yes' -and $null -ne $NcDeviceIds -and $NcId -and -not $InNc) {
                         $Findings.Add((New-ContractReviewFinding @Common -Check "$($Company.CompanyName): spare with stale N-central ID" -Status Review -Detail $Evidence `
                                     -Action 'Remove the N-central Device ID from the CI.'))
                     } elseif ($SpareText -eq 'Yes') {
@@ -440,6 +427,25 @@ function Push-ContractReviewTenant {
                                     -Action 'If the PC is assigned to a person and reports in your RMM tool, add it to the contract. Otherwise review the CI history.'))
                     }
                 }
+            }
+
+            # Device Review
+            try {
+                $DeviceReview = Get-ContractReviewDeviceFindings -RunId $RunId -Tenant $Tenant -Companies $Companies -ServiceCis @($ServiceCis) -LooseCis @($LooseCis) `
+                    -ServiceNames $ServiceNames -CategoryIds $CategoryIds -NcDeviceIds $NcDeviceIds
+                # One finding per cause: the ones about a CI that the Device Review already explains are dropped.
+                [void]$Findings.RemoveAll({
+                        param($Row)
+                        ($Row.checkId -eq 'PcServiceInactiveCi' -and $DeviceReview.InactiveCiIds.Contains($Row.subject)) -or
+                        ($Row.checkId -eq 'DeviceNotOnContract' -and $DeviceReview.LooseCiIds.Contains($Row.subject))
+                    })
+                foreach ($Finding in $DeviceReview.Findings) { $Findings.Add($Finding) }
+            } catch {
+                $ErrorMessage = Get-CippException -Exception $_
+                Write-LogMessage -API 'ContractReview' -tenant $Scope -message "The Device Review failed for $($Scope): $($ErrorMessage.NormalizedError)" -sev Error -LogData $ErrorMessage
+                $Findings.Add((New-ContractReviewFinding -RunId $RunId -Section 'Device Review' -Scope $Scope -TenantId $CustomerId -Subject $CustomerId `
+                            -CheckId 'DeviceReviewFailed' -Check 'Review failed' -Status Error -Detail "$($ErrorMessage.NormalizedError)" `
+                            -Action 'Run the review again. If it fails again, check the logbook and the Autotask integration.'))
             }
         }
     } catch {
