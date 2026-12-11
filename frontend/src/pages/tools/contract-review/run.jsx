@@ -19,7 +19,14 @@ import { CippIcons } from '../../../utils/icon-registry'
 import { usePermissions } from '../../../hooks/use-permissions'
 import { markServiceAction } from '../../../components/CippContractReview/ContractReviewProductFields'
 import {
+  ACKNOWLEDGED,
+  NEEDS_ATTENTION,
+  acknowledgementText,
+  canAcknowledge,
+  changeSummary,
   escapeLicensePattern,
+  filterFindings,
+  findingViews,
   formatDateTime,
   runState,
   sections,
@@ -27,9 +34,6 @@ import {
   unassignedLicense,
   unmappedServiceId,
 } from '../../../components/CippContractReview/contractReviewFormat'
-
-const NOT_OK = 'Needs attention'
-const ALL = 'All'
 
 const offCanvas = {
   extendedInfoFields: [
@@ -41,7 +45,46 @@ const offCanvas = {
     'actual',
     'action',
     'detail',
+    'change',
+    'before',
+    'acknowledgement',
   ],
+}
+
+const acknowledgeAction = {
+  label: 'Acknowledge',
+  type: 'POST',
+  url: '/api/ExecContractReviewAcknowledge',
+  icon: <CippIcons.Check />,
+  bulkFilterEligible: true,
+  data: { runId: 'runId', findingKey: 'findingKey' },
+  confirmText:
+    'Accept this and take it off the list? It comes back if its status or values change, and stays under Show > Acknowledged until then.',
+  fields: [
+    {
+      type: 'textField',
+      name: 'reason',
+      label: 'Reason (required)',
+      disableVariables: true,
+      validators: {
+        validate: (value) =>
+          !!value?.trim() || 'Enter the reason this finding is accepted.',
+      },
+    },
+  ],
+  relatedQueryKeys: ['ContractReviewFindings*'],
+}
+
+const undoAction = {
+  label: 'Remove acknowledgement',
+  type: 'POST',
+  url: '/api/ExecRemoveContractReviewAcknowledgement',
+  icon: <CippIcons.Undo />,
+  bulkFilterEligible: true,
+  data: { findingKey: 'findingKey' },
+  confirmText:
+    'Put this finding back on the list of findings that need attention?',
+  relatedQueryKeys: ['ContractReviewFindings*'],
 }
 
 const ignoreAction = {
@@ -91,26 +134,36 @@ const Page = () => {
   const router = useRouter()
   const runId = `${router.query.runId ?? ''}`
   const validRun = /^\d{19}$/.test(runId)
-  const [statusFilter, setStatusFilter] = useState(NOT_OK)
+  const [statusFilter, setStatusFilter] = useState(NEEDS_ATTENTION)
   const { checkPermissions } = usePermissions()
   const canIgnore = checkPermissions(['CIPP.Extension.ReadWrite'])
-  const sectionActions = useMemo(
-    () => ({
-      'License Review': [
-        {
-          ...ignoreAction,
-          hideCondition: (row) => !canIgnore || !unassignedLicense(row),
-        },
-      ],
-      'Microsoft License Review': [
-        {
-          ...markServiceAction,
-          hideCondition: (row) => !canIgnore || !unmappedServiceId(row),
-        },
-      ],
-    }),
-    [canIgnore]
-  )
+  const sectionActions = useMemo(() => {
+    const common = [
+      {
+        ...acknowledgeAction,
+        condition: (row) => canIgnore && canAcknowledge(row),
+        hideCondition: (row) => !canIgnore || !canAcknowledge(row),
+      },
+      {
+        ...undoAction,
+        condition: (row) => canIgnore && row.acknowledged,
+        hideCondition: (row) => !canIgnore || !row.acknowledged,
+      },
+    ]
+    const extra = {
+      'License Review': {
+        ...ignoreAction,
+        hideCondition: (row) =>
+          !canIgnore || row.gone || !unassignedLicense(row),
+      },
+      'Microsoft License Review': {
+        ...markServiceAction,
+        hideCondition: (row) =>
+          !canIgnore || row.gone || !unmappedServiceId(row),
+      },
+    }
+    return (section) => (extra[section] ? [extra[section], ...common] : common)
+  }, [canIgnore])
 
   const runs = ApiGetCall({
     url: '/api/ListContractReviewRuns',
@@ -129,6 +182,8 @@ const Page = () => {
     : undefined
   const rows = (Array.isArray(findings.data) ? findings.data : []).map(
     (item) => ({
+      runId: item.runId,
+      findingKey: item.findingKey,
       section: item.section,
       scope: item.scope,
       check: item.check,
@@ -139,15 +194,17 @@ const Page = () => {
       actual: item.actual,
       action: item.action,
       detail: item.detail,
+      change: item.change,
+      changed: item.changed,
+      before: item.before,
+      gone: item.gone,
+      acknowledged: item.acknowledged,
+      acknowledgement: acknowledgementText(item),
     })
   )
-  const shown = rows.filter((item) =>
-    statusFilter === ALL
-      ? true
-      : statusFilter === NOT_OK
-        ? item.status !== 'OK'
-        : item.status === statusFilter
-  )
+  const shown = filterFindings(rows, statusFilter)
+  const acknowledgedCount = rows.filter((item) => item.acknowledged).length
+  const previousRunAt = findings.data?.[0]?.previousRunAt
   const otherSections = [
     ...new Set(
       shown.map((item) => item.section).filter((s) => !sections.includes(s))
@@ -191,11 +248,11 @@ const Page = () => {
               label="Show"
               value={statusFilter}
               onChange={(event) => setStatusFilter(event.target.value)}
-              sx={{ minWidth: 200 }}
+              sx={{ minWidth: 220 }}
             >
-              {[NOT_OK, ALL, ...statuses].map((option) => (
-                <MenuItem key={option} value={option}>
-                  {option}
+              {findingViews(rows).map(({ name, count }) => (
+                <MenuItem key={name} value={name}>
+                  {`${name} (${count})`}
                 </MenuItem>
               ))}
             </TextField>
@@ -211,6 +268,25 @@ const Page = () => {
             <Alert severity="info">
               This review is still running. Findings appear as each tenant
               finishes; refresh the page to see more.
+            </Alert>
+          )}
+
+          {acknowledgedCount > 0 && statusFilter !== ACKNOWLEDGED && (
+            <Alert
+              severity="info"
+              action={
+                <Button
+                  color="inherit"
+                  size="small"
+                  onClick={() => setStatusFilter(ACKNOWLEDGED)}
+                >
+                  Show
+                </Button>
+              }
+            >
+              {acknowledgedCount} acknowledged{' '}
+              {acknowledgedCount === 1 ? 'finding is' : 'findings are'} not
+              listed as needing attention.
             </Alert>
           )}
 
@@ -236,6 +312,17 @@ const Page = () => {
                     .map((status) => `${status}: ${run[`count${status}`] ?? 0}`)
                     .join(', '),
                 },
+                ...(runState(run) === 'Complete' && findings.isSuccess
+                  ? [
+                      {
+                        label: 'Changes',
+                        value: previousRunAt
+                          ? `${changeSummary(rows)}, since the run of ${formatDateTime(previousRunAt)}`
+                          : 'No earlier run to compare with',
+                      },
+                      { label: ACKNOWLEDGED, value: `${acknowledgedCount}` },
+                    ]
+                  : []),
                 ...(run.sopUrl
                   ? [
                       {
@@ -263,8 +350,15 @@ const Page = () => {
               queryKey={`ContractReviewFindings-${runId}-${section}`}
               data={shown.filter((item) => item.section === section)}
               isFetching={findings.isFetching}
-              simpleColumns={['scope', 'check', 'status', 'expected', 'actual']}
-              actions={sectionActions[section]}
+              simpleColumns={[
+                'scope',
+                'check',
+                'status',
+                'change',
+                'expected',
+                'actual',
+              ]}
+              actions={sectionActions(section)}
               offCanvas={offCanvas}
               offCanvasOnRowClick
             />

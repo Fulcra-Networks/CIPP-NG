@@ -21382,6 +21382,71 @@
         "x-cipp-any-tenant": true
       }
     },
+    "/api/ExecContractReviewAcknowledge": {
+      "post": {
+        "summary": "ExecContractReviewAcknowledge",
+        "operationId": "ExecContractReviewAcknowledge",
+        "tags": [
+          "Tools > Contract-Review"
+        ],
+        "description": "Acknowledges one Contract Review finding with a reason, so it leaves the list of findings that need attention in this and later runs. It comes back when its status, expected or actual value changes, or when it is resolved and then found again. Errors cannot be acknowledged.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "findingKey": {
+                    "type": "string",
+                    "description": "The findingKey, from ListContractReviewFindings."
+                  },
+                  "reason": {
+                    "type": "string",
+                    "description": "Why the finding is accepted."
+                  },
+                  "runId": {
+                    "type": "string",
+                    "description": "The run id, from ListContractReviewRuns."
+                  }
+                },
+                "required": [
+                  "reason"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandardResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "CIPP.Extension.ReadWrite",
+        "x-cipp-any-tenant": true
+      }
+    },
     "/api/ExecContractReviewIgnoreLicense": {
       "post": {
         "summary": "ExecContractReviewIgnoreLicense",
@@ -37859,6 +37924,60 @@
           }
         ],
         "x-cipp-role": "Security.Alert.ReadWrite"
+      }
+    },
+    "/api/ExecRemoveContractReviewAcknowledgement": {
+      "post": {
+        "summary": "ExecRemoveContractReviewAcknowledgement",
+        "operationId": "ExecRemoveContractReviewAcknowledgement",
+        "tags": [
+          "Tools > Contract-Review"
+        ],
+        "description": "Removes the acknowledgement of one Contract Review finding, so it is listed as needing attention again.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "findingKey": {
+                    "type": "string",
+                    "description": "The findingKey, from ListContractReviewFindings."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandardResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "CIPP.Extension.ReadWrite",
+        "x-cipp-any-tenant": true
       }
     },
     "/api/ExecRemoveContractReviewLink": {
@@ -56090,7 +56209,7 @@
         "tags": [
           "Tools > Contract-Review"
         ],
-        "description": "Lists one Contract Review run's findings by section: what was checked, its status (OK, Mismatch, Review, Info, Error), the expected and actual values, and the action to take.",
+        "description": "Lists one Contract Review run's findings by section: what was checked, its status (OK, Mismatch, Review, Info, Error), the expected and actual values, and the action to take. For a finished run, also how each finding changed since the previous finished run (New, Still open, Resolved, Not checked before, Not checked now), including the findings that are gone, and which findings were acknowledged and why.",
         "parameters": [
           {
             "name": "runId",

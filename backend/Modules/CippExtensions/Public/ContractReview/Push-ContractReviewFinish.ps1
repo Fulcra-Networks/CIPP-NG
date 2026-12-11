@@ -16,7 +16,7 @@ function Push-ContractReviewFinish {
     $RunTable = Get-CIPPTable -TableName 'ContractReviewRuns'
     try {
         $FindingTable = Get-CIPPTable -TableName 'ContractReviewFindings'
-        $Rows = @(Get-CIPPAzDataTableEntity @FindingTable -Filter "PartitionKey eq '$RunId'" -Property PartitionKey, RowKey, section, status, tenantId)
+        $Rows = @(Get-CIPPAzDataTableEntity @FindingTable -Filter "PartitionKey eq '$RunId'" -Property PartitionKey, RowKey, section, status, tenantId, checkId, check)
         $Reviewed = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         $LicenseRows = 0
         $Counts = @{ OK = 0; Mismatch = 0; Review = 0; Info = 0; Error = 0 }
@@ -42,6 +42,22 @@ function Push-ContractReviewFinish {
         if ($Missing.Count) {
             Add-CIPPAzDataTableEntity @FindingTable -Entity @($Missing) -Force
             $Counts.Error = $Counts.Error + $Missing.Count
+        }
+
+        # An acknowledgement ends when its finding is resolved, so the finding is not hidden if it ever comes back.
+        try {
+            $AckTable = Get-CIPPTable -TableName 'ContractReviewAcknowledgements'
+            $Acks = @(Get-CIPPAzDataTableEntity @AckTable -Filter "PartitionKey eq 'finding'")
+            if ($Acks.Count) {
+                $All = @($Rows; foreach ($Entity in $Missing) { [pscustomobject]$Entity })
+                foreach ($Item in @(Compare-ContractReviewFindings -Current $All -Previous $Acks)) {
+                    if ($Item.Change -ne 'Resolved' -or $Item.Previous.resolvedAt) { continue }
+                    Add-CIPPAzDataTableEntity @AckTable -OperationType UpsertMerge -Entity @{ PartitionKey = 'finding'; RowKey = "$($Item.Previous.RowKey)"; resolvedAt = [datetime]::UtcNow.ToString('o') }
+                }
+            }
+        } catch {
+            $ErrorMessage = Get-CippException -Exception $_
+            Write-LogMessage -API 'ContractReview' -tenant 'none' -message "Updating the acknowledged Contract Review findings failed: $($ErrorMessage.NormalizedError)" -sev Error -LogData $ErrorMessage
         }
 
         $Oldest = $null
