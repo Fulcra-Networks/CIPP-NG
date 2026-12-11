@@ -4,14 +4,15 @@ function Get-AutotaskContractServiceUnits {
         Returns a contract's dated service unit rows that overlap a date range.
     .DESCRIPTION
         Autotask splits a month into dated rows whenever a service's units change, so the units on a day are the
-        sum of the rows covering it. startDate and endDate are returned as UTC dates. Throws on failure.
+        sum of the rows covering it. Without -ServiceIds, every service on the contract is read. startDate and endDate
+        are returned as UTC dates. Throws on failure.
     .FUNCTIONALITY
         Internal
     #>
     [CmdletBinding()]
     param (
         [Parameter(Mandatory = $true)][long]$ContractId,
-        [Parameter(Mandatory = $true)][long[]]$ServiceIds,
+        [long[]]$ServiceIds,
         [Parameter(Mandatory = $true)][datetime]$From,
         [Parameter(Mandatory = $true)][datetime]$To
     )
@@ -20,7 +21,7 @@ function Get-AutotaskContractServiceUnits {
     $Query = @{
         filter = @(
             @{ op = 'eq'; field = 'contractID'; value = $ContractId }
-            @{ op = 'in'; field = 'serviceID'; value = @($ServiceIds) }
+            if ($ServiceIds) { @{ op = 'in'; field = 'serviceID'; value = @($ServiceIds) } }
             @{ op = 'gte'; field = 'endDate'; value = $From.ToString('yyyy-MM-dd') }
             @{ op = 'lte'; field = 'startDate'; value = $To.ToString('yyyy-MM-dd') }
         )

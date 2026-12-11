@@ -5,6 +5,8 @@ export const sections = [
   'PC Service Review',
   'Devices not on contract',
   'License Review',
+  'Microsoft License Review',
+  'Group License Review',
 ]
 
 export const statuses = ['Mismatch', 'Review', 'Error', 'Info', 'OK']
@@ -42,6 +44,13 @@ export const unassignedLicense = (finding) =>
   finding.status === 'Mismatch' &&
   finding.check?.endsWith(unassignedSuffix)
     ? finding.check.slice(0, -unassignedSuffix.length)
+    : ''
+
+// The Autotask service id of a service-without-product finding, or '' for any other finding. Its
+// subject is "<contract id>|<service id>".
+export const unmappedServiceId = (finding) =>
+  finding?.checkId === 'MicrosoftServiceUnmapped'
+    ? (/^\d+\|(\d+)$/.exec(finding.subject ?? '')?.[1] ?? '')
     : ''
 
 // Ignored licenses are matched as PowerShell wildcard patterns; this makes a name match only itself.

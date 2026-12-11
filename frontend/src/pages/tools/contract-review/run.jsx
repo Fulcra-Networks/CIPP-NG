@@ -17,6 +17,7 @@ import { CippPropertyListCard } from '../../../components/CippCards/CippProperty
 import { CippDataTable } from '../../../components/CippTable/CippDataTable'
 import { CippIcons } from '../../../utils/icon-registry'
 import { usePermissions } from '../../../hooks/use-permissions'
+import { markServiceAction } from '../../../components/CippContractReview/ContractReviewProductFields'
 import {
   escapeLicensePattern,
   formatDateTime,
@@ -24,6 +25,7 @@ import {
   sections,
   statuses,
   unassignedLicense,
+  unmappedServiceId,
 } from '../../../components/CippContractReview/contractReviewFormat'
 
 const NOT_OK = 'Needs attention'
@@ -92,13 +94,21 @@ const Page = () => {
   const [statusFilter, setStatusFilter] = useState(NOT_OK)
   const { checkPermissions } = usePermissions()
   const canIgnore = checkPermissions(['CIPP.Extension.ReadWrite'])
-  const licenseActions = useMemo(
-    () => [
-      {
-        ...ignoreAction,
-        hideCondition: (row) => !canIgnore || !unassignedLicense(row),
-      },
-    ],
+  const sectionActions = useMemo(
+    () => ({
+      'License Review': [
+        {
+          ...ignoreAction,
+          hideCondition: (row) => !canIgnore || !unassignedLicense(row),
+        },
+      ],
+      'Microsoft License Review': [
+        {
+          ...markServiceAction,
+          hideCondition: (row) => !canIgnore || !unmappedServiceId(row),
+        },
+      ],
+    }),
     [canIgnore]
   )
 
@@ -123,6 +133,7 @@ const Page = () => {
       scope: item.scope,
       check: item.check,
       checkId: item.checkId,
+      subject: item.subject,
       status: item.status,
       expected: item.expected,
       actual: item.actual,
@@ -253,9 +264,7 @@ const Page = () => {
               data={shown.filter((item) => item.section === section)}
               isFetching={findings.isFetching}
               simpleColumns={['scope', 'check', 'status', 'expected', 'actual']}
-              actions={
-                section === 'License Review' ? licenseActions : undefined
-              }
+              actions={sectionActions[section]}
               offCanvas={offCanvas}
               offCanvasOnRowClick
             />

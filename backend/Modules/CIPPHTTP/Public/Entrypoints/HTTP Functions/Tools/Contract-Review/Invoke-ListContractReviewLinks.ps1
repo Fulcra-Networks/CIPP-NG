@@ -5,7 +5,7 @@ function Invoke-ListContractReviewLinks {
     .ROLE
         CIPP.Extension.Read
     .DESCRIPTION
-        Lists every tenant with its Contract Review links to Autotask (company, contract, user and PC services, user licenses) and its link status: Linked, Disabled or Not linked.
+        Lists every tenant with its Contract Review links to Autotask (company, managed services contract, Microsoft and software contracts, user and PC services, services billed by group, user licenses) and its link status: Linked, Disabled or Not linked.
     #>
     [CmdletBinding()]
     param($Request, $TriggerMetadata)
@@ -21,19 +21,22 @@ function Invoke-ListContractReviewLinks {
             $Key = "$($Lookup["$($Link.PartitionKey)"].customerId ?? $Link.PartitionKey)"
             if (-not $LinksByTenant.ContainsKey($Key)) { $LinksByTenant[$Key] = [System.Collections.Generic.List[object]]::new() }
             $LinksByTenant[$Key].Add([pscustomobject]@{
-                    companyId          = [long]$Link.RowKey
-                    companyName        = $Link.companyName
-                    contractId         = $Link.contractId
-                    contractName       = $Link.contractName
-                    userServiceIds     = @(if ($Link.userServiceIds) { ConvertFrom-Json -InputObject $Link.userServiceIds })
-                    pcServiceIds       = @(if ($Link.pcServiceIds) { ConvertFrom-Json -InputObject $Link.pcServiceIds })
-                    userSkuIds         = @(if ($Link.userSkuIds) { ConvertFrom-Json -InputObject $Link.userSkuIds })
-                    adminAccounts      = @(if ($Link.adminAccounts) { ConvertFrom-Json -InputObject $Link.adminAccounts })
-                    sharedAccounts     = @(if ($Link.sharedAccounts) { ConvertFrom-Json -InputObject $Link.sharedAccounts })
-                    ncentralCustomerId = $Link.ncentralCustomerId
-                    enabled            = $Link.enabled -ne $false
-                    updatedBy          = $Link.updatedBy
-                    updatedAt          = $Link.updatedAt
+                    companyId              = [long]$Link.RowKey
+                    companyName            = $Link.companyName
+                    contractId             = $Link.contractId
+                    contractName           = $Link.contractName
+                    microsoftContractIds   = @(if ($Link.microsoftContractIds) { ConvertFrom-Json -InputObject $Link.microsoftContractIds })
+                    microsoftContractNames = @(if ($Link.microsoftContractNames) { ConvertFrom-Json -InputObject $Link.microsoftContractNames })
+                    userServiceIds         = @(if ($Link.userServiceIds) { ConvertFrom-Json -InputObject $Link.userServiceIds })
+                    pcServiceIds           = @(if ($Link.pcServiceIds) { ConvertFrom-Json -InputObject $Link.pcServiceIds })
+                    groupServices          = @(if ($Link.groupServices) { ConvertFrom-Json -InputObject $Link.groupServices })
+                    userSkuIds             = @(if ($Link.userSkuIds) { ConvertFrom-Json -InputObject $Link.userSkuIds })
+                    adminAccounts          = @(if ($Link.adminAccounts) { ConvertFrom-Json -InputObject $Link.adminAccounts })
+                    sharedAccounts         = @(if ($Link.sharedAccounts) { ConvertFrom-Json -InputObject $Link.sharedAccounts })
+                    ncentralCustomerId     = $Link.ncentralCustomerId
+                    enabled                = $Link.enabled -ne $false
+                    updatedBy              = $Link.updatedBy
+                    updatedAt              = $Link.updatedAt
                 })
         }
 
@@ -48,7 +51,7 @@ function Invoke-ListContractReviewLinks {
                 customerId        = $CustomerId
                 linkStatus        = if (-not $Companies.Count) { 'Not linked' } elseif ($Companies.enabled -contains $true) { 'Linked' } else { 'Disabled' }
                 companyNames      = @($Companies.companyName) -join ', '
-                contractNames     = @($Companies.contractName) -join ', '
+                contractNames     = @(foreach ($Company in $Companies) { if ($Company.contractName) { $Company.contractName } }) -join ', '
                 companies         = $Companies
             }
         }
@@ -61,7 +64,7 @@ function Invoke-ListContractReviewLinks {
                 customerId        = $CustomerId
                 linkStatus        = 'Tenant not found'
                 companyNames      = @($Companies.companyName) -join ', '
-                contractNames     = @($Companies.contractName) -join ', '
+                contractNames     = @(foreach ($Company in $Companies) { if ($Company.contractName) { $Company.contractName } }) -join ', '
                 companies         = $Companies
             }
         }

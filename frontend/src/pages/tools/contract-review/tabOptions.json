@@ -10,6 +10,11 @@
     "icon": "Link"
   },
   {
+    "label": "Products",
+    "path": "/tools/contract-review/products",
+    "icon": "Category"
+  },
+  {
     "label": "Settings",
     "path": "/tools/contract-review/settings",
     "icon": "Settings"

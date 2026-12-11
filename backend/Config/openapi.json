@@ -37923,6 +37923,68 @@
         "x-cipp-role": "CIPP.Extension.ReadWrite"
       }
     },
+    "/api/ExecRemoveContractReviewProduct": {
+      "post": {
+        "summary": "ExecRemoveContractReviewProduct",
+        "operationId": "ExecRemoveContractReviewProduct",
+        "tags": [
+          "Tools > Contract-Review"
+        ],
+        "description": "Removes a saved Contract Review product mapping: the default, or with tenantFilter that tenant's own mapping, so the tenant goes back to the default. With serviceId, the service counts as a possible Microsoft license again.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "serviceId": {
+                    "type": "integer",
+                    "description": "Autotask service id marked as not a Microsoft license."
+                  },
+                  "skuId": {
+                    "type": "string",
+                    "description": "Microsoft skuId of the product."
+                  },
+                  "tenantFilter": {
+                    "type": "string",
+                    "description": "Remove this tenant's own mapping. Leave out to remove the default."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandardResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "CIPP.Extension.ReadWrite",
+        "x-cipp-any-tenant": true
+      }
+    },
     "/api/ExecRemoveEnrollmentProfile": {
       "post": {
         "summary": "ExecRemoveEnrollmentProfile",
@@ -42798,7 +42860,7 @@
         "tags": [
           "Tools > Contract-Review"
         ],
-        "description": "Links a tenant to an Autotask company for Contract Review: the company's recurring contract, the services that bill users and PCs, and the Microsoft licenses that count as a billed user. Replaces the tenant's existing link to the same company. A tenant can be linked to several companies.",
+        "description": "Links a tenant to an Autotask company for Contract Review: the company's managed services contract with the services that bill users and PCs, the Microsoft licenses that count as a billed user, the contracts that bill Microsoft licenses and other software, and the services billed by the members of a group. A company needs a managed services contract, a Microsoft or software contract, or both. Replaces the tenant's existing link to the same company. A tenant can be linked to several companies.",
         "requestBody": {
           "required": true,
           "content": {
@@ -42816,11 +42878,19 @@
                   },
                   "contractId": {
                     "type": "integer",
-                    "description": "Autotask contract id: one of the company's active recurring contracts."
+                    "description": "Autotask contract id of the managed services contract: one of the company's active recurring contracts. Optional when microsoftContractIds are given."
                   },
                   "enabled": {
                     "type": "boolean",
                     "description": "Review this company. Default true."
+                  },
+                  "groupServices": {
+                    "type": "string",
+                    "description": "Services billed by the members of groups that assign no Microsoft license: a list of { serviceId, groups: [{ id, name }] }. Each service must be on one of the link's contracts, and cannot also be a user or PC service."
+                  },
+                  "microsoftContractIds": {
+                    "type": "string",
+                    "description": "Autotask contract ids that bill Microsoft licenses and other software: active recurring contracts of the same company."
                   },
                   "ncentralCustomerId": {
                     "type": "string",
@@ -42880,6 +42950,84 @@
           }
         ],
         "x-cipp-role": "CIPP.Extension.ReadWrite"
+      }
+    },
+    "/api/ExecSetContractReviewProduct": {
+      "post": {
+        "summary": "ExecSetContractReviewProduct",
+        "operationId": "ExecSetContractReviewProduct",
+        "tags": [
+          "Tools > Contract-Review"
+        ],
+        "description": "Sets how Contract Review compares a Microsoft product: the Autotask services that bill it, or that it is not billed, with the reason. Applies to every tenant, or with tenantFilter to that tenant only, in place of the default. With serviceId instead of skuId, marks an Autotask service as not a Microsoft license. Replaces what was saved before.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "notBilled": {
+                    "type": "boolean",
+                    "description": "The product is not billed to the client."
+                  },
+                  "reason": {
+                    "type": "string",
+                    "description": "Why the product is not billed, or the service is not a Microsoft license. Required for both."
+                  },
+                  "serviceId": {
+                    "allOf": [
+                      {
+                        "$ref": "#/components/schemas/LabelValue"
+                      }
+                    ],
+                    "description": "Autotask service id to mark as not a Microsoft license. Not with skuId."
+                  },
+                  "serviceIds": {
+                    "type": "string",
+                    "description": "Autotask service ids that bill the product. Their units are added up."
+                  },
+                  "skuId": {
+                    "type": "string",
+                    "description": "Microsoft skuId of the product."
+                  },
+                  "tenantFilter": {
+                    "type": "string",
+                    "description": "Only this tenant. Leave out for the default every tenant uses."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandardResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "CIPP.Extension.ReadWrite",
+        "x-cipp-any-tenant": true
       }
     },
     "/api/ExecSetDefaultMFAMethod": {
@@ -55998,7 +56146,7 @@
         "tags": [
           "Tools > Contract-Review"
         ],
-        "description": "Lists every tenant with its Contract Review links to Autotask (company, contract, user and PC services, user licenses) and its link status: Linked, Disabled or Not linked.",
+        "description": "Lists every tenant with its Contract Review links to Autotask (company, managed services contract, Microsoft and software contracts, user and PC services, services billed by group, user licenses) and its link status: Linked, Disabled or Not linked.",
         "responses": {
           "200": {
             "description": "Success",
@@ -56035,8 +56183,20 @@
                         "type": "string",
                         "x-cipp-field-source": "storage"
                       },
+                      "groupServices": {
+                        "x-cipp-field-source": "storage"
+                      },
                       "linkStatus": {
                         "x-cipp-field-source": "frontend"
+                      },
+                      "microsoftAndSoftwareContracts": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "microsoftContractIds": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "microsoftContractNames": {
+                        "x-cipp-field-source": "storage"
                       },
                       "ncentralCustomerId": {
                         "x-cipp-field-source": "storage"
@@ -56074,6 +56234,124 @@
                       },
                       "userServices": {
                         "x-cipp-field-source": "frontend"
+                      },
+                      "userSkuIds": {
+                        "x-cipp-field-source": "storage"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "CIPP.Extension.Read",
+        "x-cipp-any-tenant": true
+      }
+    },
+    "/api/ListContractReviewProducts": {
+      "get": {
+        "summary": "ListContractReviewProducts",
+        "operationId": "ListContractReviewProducts",
+        "tags": [
+          "Tools > Contract-Review"
+        ],
+        "description": "Lists the Microsoft products Contract Review compares with Autotask contracts: every product the linked tenants own, plus saved mappings, with the Autotask services that bill it, its status (Mapped, Not billed or Unmapped) and how each tenant resolves. Also lists the Autotask services marked as not a Microsoft license.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "description": "Derived from the fields written into the storage table it reads, and the columns the CIPP UI renders. Fields taken from the storage writers may be omitted by this endpoint, and the response may carry computed fields not listed here.",
+                    "properties": {
+                      "adminAccounts": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "companyName": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "contractId": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "contractName": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "enabled": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "ETag": {
+                        "type": "string",
+                        "x-cipp-field-source": "storage"
+                      },
+                      "groupServices": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "kind": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "microsoftContractIds": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "microsoftContractNames": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "name": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "ncentralCustomerId": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "overrides": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "PartitionKey": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "pcServiceIds": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "reason": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "RowKey": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "serviceNames": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "sharedAccounts": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "status": {
+                        "x-cipp-field-source": "frontend"
+                      },
+                      "Timestamp": {
+                        "type": "string",
+                        "x-cipp-field-source": "storage"
+                      },
+                      "updatedAt": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "updatedBy": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "userServiceIds": {
+                        "x-cipp-field-source": "storage"
                       },
                       "userSkuIds": {
                         "x-cipp-field-source": "storage"

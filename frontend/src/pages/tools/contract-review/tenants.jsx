@@ -24,6 +24,9 @@ const toRow = (tenant) => ({
   linkStatus: tenant.linkStatus,
   autotaskCompanies: tenant.companyNames,
   contracts: tenant.contractNames,
+  microsoftAndSoftwareContracts: join(
+    tenant.companies?.flatMap((c) => c.microsoftContractNames ?? [])
+  ),
   linkCount: tenant.companies?.length ?? 0,
   userServices: join(tenant.companies?.flatMap((c) => c.userServiceIds ?? [])),
   pcServices: join(tenant.companies?.flatMap((c) => c.pcServiceIds ?? [])),
@@ -38,6 +41,7 @@ const offCanvas = {
     'linkStatus',
     'autotaskCompanies',
     'contracts',
+    'microsoftAndSoftwareContracts',
   ],
   children: (row) => (
     <CippContractReviewTenantLinks customerId={row.customerId} />
@@ -61,6 +65,7 @@ const Page = () => (
       'linkStatus',
       'autotaskCompanies',
       'contracts',
+      'microsoftAndSoftwareContracts',
       'userServices',
       'pcServices',
     ]}

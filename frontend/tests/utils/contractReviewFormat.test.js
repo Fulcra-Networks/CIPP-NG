@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   escapeLicensePattern,
   unassignedLicense,
+  unmappedServiceId,
 } from '../../src/components/CippContractReview/contractReviewFormat'
 
 const finding = {
@@ -35,5 +36,23 @@ describe('escapeLicensePattern', () => {
     expect(escapeLicensePattern('Contoso [Plan] 1* (EU)? `x')).toBe(
       'Contoso `[Plan`] 1`* (EU)`? ``x'
     )
+  })
+})
+
+describe('unmappedServiceId', () => {
+  it('returns the service of a service-without-product finding only', () => {
+    expect(
+      unmappedServiceId({
+        checkId: 'MicrosoftServiceUnmapped',
+        subject: '12|345',
+      })
+    ).toBe('345')
+    expect(
+      unmappedServiceId({
+        checkId: 'MicrosoftLicenseUnmapped',
+        subject: '12|345',
+      })
+    ).toBe('')
+    expect(unmappedServiceId({ checkId: 'MicrosoftServiceUnmapped' })).toBe('')
   })
 })
