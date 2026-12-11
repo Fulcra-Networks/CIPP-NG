@@ -1524,6 +1524,208 @@ Describe 'Microsoft License Review' {
     }
 }
 
+Describe 'Compare-ContractReviewFindings' {
+    BeforeAll {
+        function New-Row {
+            param([string]$CheckId, [string]$Status, [string]$Section = 'Device Review', [string]$Subject = 'x', $Expected, $Actual, [string]$Check = 'Check', [string]$Detail = '', [string]$Tenant = 'tenant-a')
+            [pscustomobject](New-ContractReviewFinding -RunId '1' -Section $Section -Scope 'Contoso' -TenantId $Tenant -CheckId $CheckId -Subject $Subject -Check $Check -Status $Status -Expected $Expected -Actual $Actual -Detail $Detail)
+        }
+        function Get-Change { param($Current, $Previous) @(Compare-ContractReviewFindings -Current $Current -Previous $Previous).ForEach({ "$($_.Finding.checkId) $($_.Finding.subject): $($_.Change)$(if ($_.Gone) { ' (gone)' })" }) }
+        $script:Match = New-Row 'DevicesMatch' 'OK'
+        $script:Dup = New-Row 'DuplicateSerial' 'Review' -Subject 'S1' -Actual '2 CIs'
+    }
+
+    It 'calls a finding new, still open or resolved' {
+        Get-Change @($Match, $Dup) @($Match) | Should -Be @('DevicesMatch x: ', 'DuplicateSerial S1: New')
+        Get-Change @($Match, $Dup) @((New-Row 'DuplicateSerial' 'Mismatch' -Subject 'S1' -Check 'Other text')) | Should -Contain 'DuplicateSerial S1: Still open'
+        Get-Change @($Match) @($Dup) | Should -Contain 'DuplicateSerial S1: Resolved (gone)'
+        Get-Change @((New-Row 'UserServiceUnits' 'OK' 'User Service Review')) @((New-Row 'UserServiceUnits' 'Mismatch' 'User Service Review')) | Should -Be @('UserServiceUnits x: Resolved')
+        Get-Change @((New-Row 'LicenseUnassigned' 'Info' 'License Review')) @((New-Row 'LicenseUnassigned' 'Mismatch' 'License Review')) | Should -Be @('LicenseUnassigned x: Resolved')
+    }
+
+    It 'does not call findings of a tenant or section that was not checked resolved, or new: <Case>' -ForEach @(
+        @{ Case = 'tenant not in the run'; Section = 'Device Review'; CheckId = 'DuplicateSerial'; Failed = @{ CheckId = 'DevicesMatch'; Status = 'OK'; Tenant = 'tenant-b' } }
+        @{ Case = 'tenant failed'; Section = 'PC Service Review'; CheckId = 'PcServiceInactiveCi'; Failed = @{ CheckId = 'TenantFailed'; Status = 'Error'; Section = 'User Service Review' } }
+        @{ Case = 'link turned off'; Section = 'PC Service Review'; CheckId = 'PcServiceInactiveCi'; Failed = @{ CheckId = 'TenantLinks'; Status = 'Info'; Section = 'User Service Review' } }
+        @{ Case = 'no managed contract any more'; Section = 'Devices not on contract'; CheckId = 'DeviceNotOnContract'; Failed = @{ CheckId = 'MicrosoftLicenseNone'; Status = 'OK'; Section = 'Microsoft License Review' } }
+        @{ Case = 'run from before the Device Review'; Section = 'Device Review'; CheckId = 'DuplicateSerial'; Failed = @{ CheckId = 'PcServiceUnits'; Status = 'OK'; Section = 'PC Service Review' } }
+        @{ Case = 'Autopilot not read'; Section = 'Device Review'; CheckId = 'AutopilotNoCi'; Failed = @{ CheckId = 'AutopilotRead'; Status = 'Error' } }
+        @{ Case = 'Autopilot empty'; Section = 'Device Review'; CheckId = 'ManagedPcNotInAutopilot'; Failed = @{ CheckId = 'AutopilotEmpty'; Status = 'Review' } }
+        @{ Case = 'users cache missing'; Section = 'User Service Review'; CheckId = 'UserLicenseDirect'; Failed = @{ CheckId = 'UsersCache'; Status = 'Error'; Section = 'User Service Review' } }
+        @{ Case = 'service off the link'; Section = 'PC Service Review'; CheckId = 'PcServiceUnits'; Failed = @{ CheckId = 'DevicesMatch'; Status = 'OK' } }
+        @{ Case = 'tenant no longer in CIPP'; Section = 'License Review'; CheckId = 'LicenseUnassigned'; Failed = @{ CheckId = 'LicenseUnassigned'; Status = 'OK'; Section = 'License Review'; Subject = 'none'; Tenant = 'tenant-b' } }
+        @{ Case = 'license cache missing'; Section = 'License Review'; CheckId = 'LicenseUnassigned'; Failed = @{ CheckId = 'LicenseCache'; Status = 'Error'; Section = 'License Review' } }
+        @{ Case = 'license review failed'; Section = 'License Review'; CheckId = 'LicenseUnassigned'; Failed = @{ CheckId = 'LicenseReviewFailed'; Status = 'Error'; Section = 'License Review'; Tenant = '' } }
+        @{ Case = 'Microsoft cache missing'; Section = 'Microsoft License Review'; CheckId = 'MicrosoftLicenseUnits'; Failed = @{ CheckId = 'MicrosoftLicenseCache'; Status = 'Error'; Section = 'Microsoft License Review' } }
+        @{ Case = 'Microsoft contract off the link'; Section = 'Microsoft License Review'; CheckId = 'MicrosoftLicenseUnmapped'; Failed = @{ CheckId = 'MicrosoftLicenseNoContract'; Status = 'Info'; Section = 'Microsoft License Review' } }
+        @{ Case = 'group service off the link'; Section = 'Group License Review'; CheckId = 'GroupServiceUnits'; Failed = @{ CheckId = 'MicrosoftLicenseNone'; Status = 'OK'; Section = 'Microsoft License Review' } }
+    ) {
+        $Open = New-Row $CheckId 'Mismatch' $Section -Subject 'S1'
+        $Other = New-Row @Failed
+        Get-Change @($Other) @($Open) | Should -Contain "$CheckId S1: Not checked now (gone)"
+        Get-Change @($Open) @($Other) | Should -Contain "$CheckId S1: Not checked before"
+    }
+
+    It 'handles a check that fails under the same key, and errors' {
+        $Bad = New-Row 'GroupServiceUnits' 'Mismatch' 'Group License Review'
+        $Err = New-Row 'GroupServiceUnits' 'Error' 'Group License Review'
+        Get-Change @($Err) @($Bad) | Should -Be @('GroupServiceUnits x: Not checked now')
+        Get-Change @($Bad) @($Err) | Should -Be @('GroupServiceUnits x: Not checked before')
+        Get-Change @($Err) @($Err) | Should -Be @('GroupServiceUnits x: Still open')
+        Get-Change @($Err) @($Match) | Should -Be @('GroupServiceUnits x: New')
+        Get-Change @((New-Row 'GroupServiceUnits' 'OK' 'Group License Review')) @($Err) | Should -Be @('GroupServiceUnits x: Resolved')
+    }
+
+    It 'does not call N-central findings resolved when N-central was not compared' {
+        $Nc = New-Row 'NcentralWorkstations' 'Review' 'PC Service Review'
+        $NcOff = New-Row 'NcentralWorkstations' 'Info' 'PC Service Review'
+        $Stale = New-Row 'DeviceNotOnContract' 'Review' 'Devices not on contract' -Check 'Contoso: spare with stale N-central ID'
+        $Spare = New-Row 'DeviceNotOnContract' 'OK' 'Devices not on contract' -Check 'Contoso: spare'
+        Get-Change @($NcOff, $Spare) @($Nc, $Stale) | Should -Be @('NcentralWorkstations x: Not checked now', 'DeviceNotOnContract x: Not checked now')
+        Get-Change @($Nc, $Stale) @($NcOff, $Spare) | Should -Be @('NcentralWorkstations x: Not checked before', 'DeviceNotOnContract x: Not checked before')
+    }
+
+    It 'changes the signature only when something that matters changes' {
+        $Sign = { param($Row) Get-ContractReviewFindingSignature -Finding $Row }
+        & $Sign (New-Row 'UserServiceUnits' 'Mismatch' -Expected 5 -Actual 4 -Check 'from 2030-04-01') | Should -Be (& $Sign (New-Row 'UserServiceUnits' 'Mismatch' -Expected '5' -Actual '4' -Check 'from 2030-05-01'))
+        & $Sign (New-Row 'UserServiceUnits' 'Mismatch' -Expected 5 -Actual 4) | Should -Not -Be (& $Sign (New-Row 'UserServiceUnits' 'Mismatch' -Expected 6 -Actual 4))
+        & $Sign (New-Row 'AutopilotNoCi' 'Mismatch' -Actual 'PC-1, serial S1') | Should -Be (& $Sign (New-Row 'AutopilotNoCi' 'Mismatch' -Actual 'serial S1'))
+        $NcAB = New-Row 'NcentralWorkstations' 'Review' -Detail 'In N-central but not an active CI on contract: PC-A, PC-B.'
+        & $Sign $NcAB | Should -Be (& $Sign (New-Row 'NcentralWorkstations' 'Review' -Detail 'In N-central but not an active CI on contract: PC-B, PC-A.'))
+        & $Sign $NcAB | Should -Not -Be (& $Sign (New-Row 'NcentralWorkstations' 'Review' -Detail 'In N-central but not an active CI on contract: PC-A, PC-C.'))
+    }
+}
+
+Describe 'Contract Review changes and acknowledgements' {
+    BeforeEach {
+        $script:Run = '2510000000000000001'
+        $script:Older = '2510000000000000002'
+        $script:Oldest = '2510000000000000003'
+        $script:RunState = 'Complete'
+        $script:Finding = [pscustomobject](New-ContractReviewFinding -RunId $script:Run -Section 'License Review' -Scope 'Contoso' -TenantId 'tenant-a' -CheckId 'LicenseUnassigned' -Subject 'sku-a' -Check 'Plan A: unassigned' -Status 'Mismatch' -Expected 0 -Actual 2)
+        $script:Before = $script:Finding.PSObject.Copy()
+        $script:Acks = @()
+        $script:HasOlder = $true
+        $script:Written = [System.Collections.Generic.List[object]]::new()
+        Mock Write-LogMessage {}
+        Mock Get-CIPPDbItem {}
+        Mock Get-CIPPTenantLookup { @{} }
+        Mock Add-CIPPAzDataTableEntity { foreach ($Row in @($Entity)) { $script:Written.Add($Row) } }
+        Mock Get-CIPPAzDataTableEntity {
+            switch ($Context) {
+                'ContractReviewRuns' {
+                    if ($Filter -match 'RowKey gt') {
+                        if ($script:HasOlder) { [pscustomobject]@{ RowKey = $script:Oldest; startedAt = 'oldest' }; [pscustomobject]@{ RowKey = $script:Older; startedAt = 'older' } }
+                    } else { [pscustomobject]@{ RowKey = $script:Run; state = $script:RunState } }
+                }
+                'ContractReviewFindings' { if ($Filter -match $script:Run) { $script:Finding } elseif ($Filter -match $script:Older) { $script:Before } }
+                'ContractReviewAcknowledgements' { $script:Acks }
+            }
+        }
+        function Get-Findings { @((Invoke-ListContractReviewFindings -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Query = [pscustomobject]@{ runId = $script:Run } })).Body) }
+        function Invoke-Acknowledge { param($Reason = 'Agreed', $RunId = $script:Run) Invoke-ExecContractReviewAcknowledge -Request ([pscustomobject]@{ Params = @{}; Headers = @{ 'x-ms-client-principal-name' = 'someone' }; Body = [pscustomobject]@{ runId = $RunId; findingKey = $script:Finding.RowKey; reason = $Reason } }) }
+    }
+
+    It 'compares with the latest finished run before this one, and shows what changed' {
+        $script:Before.actual = 1
+        $Row = (Get-Findings)[0]
+        $Row.previousRunId | Should -Be $script:Older
+        $Row.change | Should -Be 'Still open'
+        $Row.changed | Should -BeTrue
+        $Row.before | Should -Be 'Mismatch, expected 0, actual 1'
+    }
+
+    It 'compares nothing for <Case>' -ForEach @(@{ Case = 'the first run'; Older = $false; State = 'Complete' }, @{ Case = 'a run that is not finished'; Older = $true; State = 'Running' }) {
+        $script:HasOlder = $Older
+        $script:RunState = $State
+        $Rows = Get-Findings
+        $Rows.Count | Should -Be 1
+        $Rows[0].change | Should -Be ''
+        $Rows[0].previousRunId | Should -Be ''
+    }
+
+    It 'lists a resolved finding that is gone' {
+        $script:Finding = [pscustomobject](New-ContractReviewFinding -RunId $script:Run -Section 'License Review' -Scope 'Contoso' -TenantId 'tenant-a' -CheckId 'LicenseUnassigned' -Subject 'none' -Check 'No unassigned licenses' -Status 'OK')
+        $Gone = (Get-Findings).Where({ $_.gone })
+        $Gone.Count | Should -Be 1
+        $Gone[0].change | Should -Be 'Resolved'
+        $Gone[0].check | Should -Be 'Plan A: unassigned'
+    }
+
+    It 'acknowledges a finding with who and why, until its values change' {
+        (Invoke-Acknowledge).StatusCode | Should -Be 200
+        $script:Written[0].acknowledgedBy | Should -Be 'someone'
+        $script:Acks = @([pscustomobject]$script:Written[0])
+        $Row = (Get-Findings)[0]
+        $Row.acknowledged | Should -BeTrue
+        $Row.acknowledgedReason | Should -Be 'Agreed'
+
+        $script:Finding.actual = 3
+        $Row = (Get-Findings)[0]
+        $Row.acknowledged | Should -BeFalse
+        $Row.acknowledgedReason | Should -Be 'Agreed'
+    }
+
+    It 'refuses <Case>' -ForEach @(
+        @{ Case = 'no reason'; Reason = '  '; Status = 'Mismatch'; Code = 400 }
+        @{ Case = 'an error'; Reason = 'Agreed'; Status = 'Error'; Code = 400 }
+        @{ Case = 'a finding that is OK'; Reason = 'Agreed'; Status = 'OK'; Code = 400 }
+    ) {
+        $script:Finding.status = $Status
+        (Invoke-Acknowledge -Reason $Reason).StatusCode | Should -Be $Code
+        $script:Written.Count | Should -Be 0
+    }
+
+    It 'refuses a malformed run id and answers 404 for an unknown finding' {
+        (Invoke-Acknowledge -RunId "1' or '1").StatusCode | Should -Be 400
+        (Invoke-Acknowledge -RunId '2510000000000000009').StatusCode | Should -Be 404
+    }
+
+    It 'never shows an error as acknowledged' {
+        $null = Invoke-Acknowledge
+        $script:Acks = @([pscustomobject]$script:Written[0])
+        $script:Finding.status = 'Error'
+        $script:Acks[0].signature = Get-ContractReviewFindingSignature -Finding $script:Finding
+        (Get-Findings)[0].acknowledged | Should -BeFalse
+    }
+
+    It 'removes an acknowledgement, and answers 404 when there is none' {
+        Mock Remove-AzDataTableEntity {}
+        $Request = [pscustomobject]@{ Params = @{}; Headers = @{}; Body = [pscustomobject]@{ findingKey = $script:Finding.RowKey } }
+        (Invoke-ExecRemoveContractReviewAcknowledgement -Request $Request).StatusCode | Should -Be 404
+        $script:Acks = @([pscustomobject]@{ PartitionKey = 'finding'; RowKey = $script:Finding.RowKey; check = 'x'; scope = 'y' })
+        (Invoke-ExecRemoveContractReviewAcknowledgement -Request $Request).StatusCode | Should -Be 200
+        Should -Invoke Remove-AzDataTableEntity -Times 1
+    }
+
+    It 'ends an acknowledgement when its finding is resolved, so it shows if it comes back' {
+        $null = Invoke-Acknowledge
+        $script:Acks = @([pscustomobject]$script:Written[0])
+        $script:Written.Clear()
+        $Kept = $script:Finding
+        $Finish = [pscustomobject]@{ Parameters = [pscustomobject]@{ RunId = $script:Run; CustomerIds = @() } }
+        Push-ContractReviewFinish -Item $Finish
+        $script:Written.Where({ $_.resolvedAt }).Count | Should -Be 0
+
+        # Another tenant's finding: this one was not checked.
+        $script:Finding = [pscustomobject](New-ContractReviewFinding -RunId $script:Run -Section 'License Review' -Scope 'Fabrikam' -TenantId 'tenant-b' -CheckId 'LicenseUnassigned' -Subject 'none' -Check 'None' -Status 'OK')
+        Push-ContractReviewFinish -Item $Finish
+        $script:Written.Where({ $_.resolvedAt }).Count | Should -Be 0
+
+        $script:Finding = [pscustomobject](New-ContractReviewFinding -RunId $script:Run -Section 'License Review' -Scope 'Contoso' -TenantId 'tenant-a' -CheckId 'LicenseUnassigned' -Subject 'none' -Check 'None' -Status 'OK')
+        Push-ContractReviewFinish -Item $Finish
+        $Ended = $script:Written.Where({ $_.resolvedAt })
+        $Ended.Count | Should -Be 1
+        $Ended[0].RowKey | Should -Be $Kept.RowKey
+
+        $script:Acks[0].resolvedAt = $Ended[0].resolvedAt
+        $script:Finding = $Kept
+        $Row = (Get-Findings)[0]
+        $Row.acknowledged | Should -BeFalse
+        $Row.acknowledgedReason | Should -Be 'Agreed'
+    }
+}
+
 Describe 'Contract Review product endpoints' {
     BeforeEach {
         $script:Written = [System.Collections.Generic.List[object]]::new()

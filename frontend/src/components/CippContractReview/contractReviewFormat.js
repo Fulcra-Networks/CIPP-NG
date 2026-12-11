@@ -56,3 +56,71 @@ export const unmappedServiceId = (finding) =>
 
 // Ignored licenses are matched as PowerShell wildcard patterns; this makes a name match only itself.
 export const escapeLicensePattern = (name) => name.replace(/[`*?[\]]/g, '`$&')
+
+export const NEEDS_ATTENTION = 'Needs attention'
+export const ACKNOWLEDGED = 'Acknowledged'
+export const ALL_FINDINGS = 'All'
+const CHANGED = 'Changed value'
+
+// Gone: an open finding of the previous run that this run does not have. Its status is an old one.
+// Only findings that a person acknowledged are left out of this view.
+const needsAttention = (row) =>
+  !row.acknowledged &&
+  (row.change === 'Not checked now' || (!row.gone && row.status !== 'OK'))
+
+// What the Show list on a run's findings offers, in order.
+const views = [
+  [NEEDS_ATTENTION, needsAttention],
+  ['New', (row) => row.change === 'New' && !row.acknowledged],
+  ['Still open', (row) => row.change === 'Still open' && !row.acknowledged],
+  [CHANGED, (row) => row.changed && !row.acknowledged],
+  ['Resolved', (row) => row.change === 'Resolved'],
+  [
+    'Not checked before',
+    (row) => row.change === 'Not checked before' && !row.acknowledged,
+  ],
+  [
+    'Not checked now',
+    (row) => row.change === 'Not checked now' && !row.acknowledged,
+  ],
+  [ACKNOWLEDGED, (row) => row.acknowledged],
+  ...statuses.map((status) => [
+    status,
+    (row) => !row.gone && !row.acknowledged && row.status === status,
+  ]),
+  [ALL_FINDINGS, () => true],
+]
+
+export const filterFindings = (rows, view) =>
+  rows.filter(views.find(([name]) => name === view)?.[1] ?? (() => true))
+
+export const findingViews = (rows) =>
+  views.map(([name, test]) => ({ name, count: rows.filter(test).length }))
+
+// "3 new, 90 still open (2 with a changed value), 4 resolved", counting acknowledged findings too.
+export const changeSummary = (rows) => {
+  const count = (change) => rows.filter((row) => row.change === change).length
+  const changed = rows.filter((row) => row.changed).length
+  return [
+    `${count('New')} new`,
+    `${count('Still open')} still open${changed ? ` (${changed} with a changed value)` : ''}`,
+    `${count('Resolved')} resolved`,
+    ...['Not checked before', 'Not checked now']
+      .filter((change) => count(change))
+      .map((change) => `${count(change)} ${change.toLowerCase()}`),
+  ].join(', ')
+}
+
+export const canAcknowledge = (row) =>
+  !row.gone &&
+  !row.acknowledged &&
+  ['Mismatch', 'Review', 'Info'].includes(row.status)
+
+// The reason an acknowledged finding was accepted, or why it is back.
+export const acknowledgementText = (finding) => {
+  if (!finding.acknowledgedReason) return ''
+  const by = `${finding.acknowledgedReason} (${finding.acknowledgedBy}, ${formatDateTime(finding.acknowledgedAt)})`
+  return finding.acknowledged
+    ? by
+    : `No longer applies, because the finding changed or came back. Earlier reason: ${by}`
+}
