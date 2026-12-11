@@ -4,7 +4,8 @@ function Push-ContractReviewFinish {
         Post-execution for a Contract Review run: records the counts and marks the run complete.
     .DESCRIPTION
         A tenant with no findings did not finish its review, so it gets an Error finding instead of failing the run.
-        The same goes for the License Review.
+        The same goes for the License Review. A scheduled run then raises its Autotask ticket, once, also when
+        finishing the run fails.
     .FUNCTIONALITY
         Entrypoint
     #>
@@ -82,6 +83,7 @@ function Push-ContractReviewFinish {
             cacheAsOf     = if ($Oldest) { $Oldest.ToString('o') } else { '' }
         }
         Write-LogMessage -API 'ContractReview' -tenant 'none' -message "Contract Review run $RunId finished: $($Counts.OK) OK, $($Counts.Mismatch) mismatch, $($Counts.Review) to review, $($Counts.Info) info, $($Counts.Error) errors." -sev Info
+        $Failure = $null
     } catch {
         $ErrorMessage = Get-CippException -Exception $_
         Write-LogMessage -API 'ContractReview' -tenant 'none' -message "Finishing Contract Review run $RunId failed: $($ErrorMessage.NormalizedError)" -sev Error -LogData $ErrorMessage
@@ -92,5 +94,17 @@ function Push-ContractReviewFinish {
             finishedAt   = [datetime]::UtcNow.ToString('o')
             error        = "$($ErrorMessage.NormalizedError)"
         }
+        $Failure = "Finishing the review failed: $($ErrorMessage.NormalizedError)"
+    }
+
+    try {
+        $Run = Get-CIPPAzDataTableEntity @RunTable -Filter "PartitionKey eq 'run' and RowKey eq '$RunId'" -Property PartitionKey, RowKey, trigger, ticketResult
+        if ($Run.trigger -eq 'Scheduled' -and -not $Run.ticketResult) {
+            $TicketResult = if ($Failure) { New-ContractReviewTicket -RunId $RunId -Failure $Failure } else { New-ContractReviewTicket -RunId $RunId }
+            Add-CIPPAzDataTableEntity @RunTable -OperationType UpsertMerge -Entity @{ PartitionKey = 'run'; RowKey = $RunId; ticketResult = "$TicketResult" }
+        }
+    } catch {
+        $ErrorMessage = Get-CippException -Exception $_
+        Write-LogMessage -API 'ContractReview' -tenant 'none' -message "Raising the ticket for scheduled Contract Review run $RunId failed: $($ErrorMessage.NormalizedError)" -sev Error -LogData $ErrorMessage
     }
 }

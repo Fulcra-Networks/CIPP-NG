@@ -21540,7 +21540,50 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "description": "Not described statically: this endpoint returns the upstream response as-is, so its fields are determined by the upstream API rather than by CIPP. Call the endpoint to see the actual shape, or add a response schema in backend/Config/openapi-overrides."
+                  "description": "Derived from the fields written into the storage table it reads. Fields taken from the storage writers may be omitted by this endpoint, and the response may carry computed fields not listed here.",
+                  "properties": {
+                    "compareDate": {
+                      "x-cipp-field-source": "storage"
+                    },
+                    "ETag": {
+                      "type": "string",
+                      "x-cipp-field-source": "storage"
+                    },
+                    "PartitionKey": {
+                      "x-cipp-field-source": "storage"
+                    },
+                    "RowKey": {
+                      "x-cipp-field-source": "storage"
+                    },
+                    "scheduleMonth": {
+                      "x-cipp-field-source": "storage"
+                    },
+                    "schemaVersion": {
+                      "x-cipp-field-source": "storage"
+                    },
+                    "sopUrl": {
+                      "x-cipp-field-source": "storage"
+                    },
+                    "startedAt": {
+                      "x-cipp-field-source": "storage"
+                    },
+                    "startedBy": {
+                      "x-cipp-field-source": "storage"
+                    },
+                    "state": {
+                      "x-cipp-field-source": "storage"
+                    },
+                    "tenantCount": {
+                      "x-cipp-field-source": "storage"
+                    },
+                    "Timestamp": {
+                      "type": "string",
+                      "x-cipp-field-source": "storage"
+                    },
+                    "trigger": {
+                      "x-cipp-field-source": "storage"
+                    }
+                  }
                 }
               }
             }
@@ -21559,6 +21602,105 @@
           },
           "409": {
             "description": "Conflict - the resource already exists or is in a conflicting state"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "CIPP.Extension.ReadWrite",
+        "x-cipp-any-tenant": true
+      }
+    },
+    "/api/ExecContractReviewSchedule": {
+      "post": {
+        "summary": "ExecContractReviewSchedule",
+        "operationId": "ExecContractReviewSchedule",
+        "tags": [
+          "Tools > Contract-Review"
+        ],
+        "description": "Manages the scheduled Contract Review. SaveSettings stores the review day and the Autotask ticket's company, queue, issue type, sub-issue type, priority and title prefix. CreateSchedule adds the scheduler task that runs the review: daily, on one tenant. TestTicket raises a test ticket in Autotask with the saved settings.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "Action": {
+                    "type": "string",
+                    "description": "SaveSettings, CreateSchedule or TestTicket."
+                  },
+                  "dayOfMonth": {
+                    "allOf": [
+                      {
+                        "$ref": "#/components/schemas/LabelValue"
+                      }
+                    ],
+                    "description": "The day of the month the review runs, 1 to 31. A day past the end of a month runs on its last day."
+                  },
+                  "tenantFilter": {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string"
+                      },
+                      "value": {
+                        "type": "string",
+                        "description": "The one tenant the task is set to. The review covers every linked tenant whichever is chosen."
+                      }
+                    },
+                    "description": "The one tenant the task is set to. The review covers every linked tenant whichever is chosen."
+                  },
+                  "ticketCompany": {
+                    "type": "string",
+                    "description": "Autotask company the ticket is raised for, as {label, value}."
+                  },
+                  "ticketIssueType": {
+                    "type": "string",
+                    "description": "Autotask issue type, as {label, value}. Optional."
+                  },
+                  "ticketPriority": {
+                    "type": "string",
+                    "description": "Autotask ticket priority, as {label, value}. Required with a company."
+                  },
+                  "ticketQueue": {
+                    "type": "string",
+                    "description": "Autotask ticket queue, as {label, value}."
+                  },
+                  "ticketSubIssueType": {
+                    "type": "string",
+                    "description": "Autotask sub-issue type, as {label, value}. Optional."
+                  },
+                  "ticketTitlePrefix": {
+                    "type": "string",
+                    "description": "Text put before the ticket title. Optional."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandardResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
           }
         },
         "security": [
@@ -56514,10 +56656,17 @@
                   "type": "array",
                   "items": {
                     "type": "object",
-                    "description": "Derived from the columns the CIPP UI renders. The response may carry more; these are the ones known to exist.",
+                    "description": "Derived from the fields written into the storage table it reads, and the columns the CIPP UI renders. Fields taken from the storage writers may be omitted by this endpoint, and the response may carry computed fields not listed here.",
                     "properties": {
+                      "compareDate": {
+                        "x-cipp-field-source": "storage"
+                      },
                       "error": {
                         "x-cipp-field-source": "frontend"
+                      },
+                      "ETag": {
+                        "type": "string",
+                        "x-cipp-field-source": "storage"
                       },
                       "info": {
                         "x-cipp-field-source": "frontend"
@@ -56531,20 +56680,146 @@
                       "ok": {
                         "x-cipp-field-source": "frontend"
                       },
+                      "PartitionKey": {
+                        "x-cipp-field-source": "storage"
+                      },
                       "review": {
                         "x-cipp-field-source": "frontend"
+                      },
+                      "RowKey": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "scheduleMonth": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "schemaVersion": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "sopUrl": {
+                        "x-cipp-field-source": "storage"
                       },
                       "started": {
                         "x-cipp-field-source": "frontend"
                       },
+                      "startedAt": {
+                        "x-cipp-field-source": "storage"
+                      },
                       "startedBy": {
-                        "x-cipp-field-source": "frontend"
+                        "x-cipp-field-source": "storage,frontend"
                       },
                       "state": {
-                        "x-cipp-field-source": "frontend"
+                        "x-cipp-field-source": "storage,frontend"
+                      },
+                      "tenantCount": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "Timestamp": {
+                        "type": "string",
+                        "x-cipp-field-source": "storage"
+                      },
+                      "trigger": {
+                        "x-cipp-field-source": "storage"
                       },
                       "unitsComparedAsOf": {
                         "x-cipp-field-source": "frontend"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "CIPP.Extension.Read",
+        "x-cipp-any-tenant": true
+      }
+    },
+    "/api/ListContractReviewSchedule": {
+      "get": {
+        "summary": "ListContractReviewSchedule",
+        "operationId": "ListContractReviewSchedule",
+        "tags": [
+          "Tools > Contract-Review"
+        ],
+        "description": "Returns the scheduled Contract Review setup: the review day, the Autotask ticket settings, the scheduler tasks that run the review (with their tenant, repeat, next run and last result), and the scheduled reviews of recent months.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "description": "Derived from the fields the endpoint selects onto each record. The response may carry more; these are the ones known to exist.",
+                    "properties": {
+                      "claimedAt": {
+                        "x-cipp-field-source": "backend"
+                      },
+                      "companyId": {
+                        "x-cipp-field-source": "backend"
+                      },
+                      "companyName": {
+                        "x-cipp-field-source": "backend"
+                      },
+                      "dayOfMonth": {
+                        "x-cipp-field-source": "backend"
+                      },
+                      "failureTicket": {
+                        "x-cipp-field-source": "backend"
+                      },
+                      "issueTypeId": {
+                        "x-cipp-field-source": "backend"
+                      },
+                      "issueTypeName": {
+                        "x-cipp-field-source": "backend"
+                      },
+                      "month": {
+                        "x-cipp-field-source": "backend"
+                      },
+                      "months": {
+                        "x-cipp-field-source": "backend"
+                      },
+                      "priority": {
+                        "x-cipp-field-source": "backend"
+                      },
+                      "priorityName": {
+                        "x-cipp-field-source": "backend"
+                      },
+                      "queueId": {
+                        "x-cipp-field-source": "backend"
+                      },
+                      "queueName": {
+                        "x-cipp-field-source": "backend"
+                      },
+                      "runId": {
+                        "x-cipp-field-source": "backend"
+                      },
+                      "subIssueName": {
+                        "x-cipp-field-source": "backend"
+                      },
+                      "subIssueTypeId": {
+                        "x-cipp-field-source": "backend"
+                      },
+                      "tasks": {
+                        "x-cipp-field-source": "backend"
+                      },
+                      "ticket": {
+                        "x-cipp-field-source": "backend"
+                      },
+                      "titlePrefix": {
+                        "x-cipp-field-source": "backend"
                       }
                     }
                   }
@@ -56622,6 +56897,68 @@
                       "Timestamp": {
                         "type": "string",
                         "x-cipp-field-source": "storage"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "CIPP.Extension.Read",
+        "x-cipp-any-tenant": true
+      }
+    },
+    "/api/ListContractReviewTicketOptions": {
+      "get": {
+        "summary": "ListContractReviewTicketOptions",
+        "operationId": "ListContractReviewTicketOptions",
+        "tags": [
+          "Tools > Contract-Review"
+        ],
+        "description": "Lists the Autotask values the Contract Review ticket can use: active companies, and the active ticket queues, issue types, sub-issue types (with the issue type each belongs to) and priorities. Read from Autotask.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "description": "Derived from the fields the endpoint selects onto each record. The response may carry more; these are the ones known to exist.",
+                    "properties": {
+                      "companies": {
+                        "x-cipp-field-source": "backend"
+                      },
+                      "issueTypes": {
+                        "x-cipp-field-source": "backend"
+                      },
+                      "label": {
+                        "x-cipp-field-source": "backend"
+                      },
+                      "priorities": {
+                        "x-cipp-field-source": "backend"
+                      },
+                      "queues": {
+                        "x-cipp-field-source": "backend"
+                      },
+                      "subIssueTypes": {
+                        "x-cipp-field-source": "backend"
+                      },
+                      "value": {
+                        "x-cipp-field-source": "backend"
                       }
                     }
                   }

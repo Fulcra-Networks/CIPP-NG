@@ -31,81 +31,20 @@ function Invoke-ExecContractReviewRun {
                 })
         }
 
-        $Table = Get-CIPPTable -TableName Extensionsconfig
-        $ConfigRow = Get-CIPPAzDataTableEntity @Table -Filter "PartitionKey eq 'CippExtensions' and RowKey eq 'Config'"
-        $Config = if ($ConfigRow.config) { $ConfigRow.config | ConvertFrom-Json -Depth 10 }
-        $Settings = $Config.ContractReview
-        $LinkTable = Get-CIPPTable -TableName 'ContractReviewLinks'
-        $CustomerIds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-        foreach ($Link in @(Get-CIPPAzDataTableEntity @LinkTable -Property PartitionKey, RowKey, enabled)) {
-            if ($Link.enabled -ne $false) { [void]$CustomerIds.Add([string]$Link.PartitionKey) }
-        }
-
         $User = if ($Headers.'x-ms-client-principal') {
             try { ([System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($Headers.'x-ms-client-principal')) | ConvertFrom-Json).userDetails } catch { $null }
         }
-        $RunId = ([datetime]::MaxValue.Ticks - [datetime]::UtcNow.Ticks).ToString('D19')
-        $CompareLabel = $CompareDate.ToString('yyyy-MM-dd')
-        $TodayLabel = $Today.ToString('yyyy-MM-dd')
-        Add-CIPPAzDataTableEntity @RunTable -Force -Entity @{
-            PartitionKey  = 'run'
-            RowKey        = $RunId
-            state         = 'Running'
-            compareDate   = $CompareLabel
-            startedAt     = [datetime]::UtcNow.ToString('o')
-            startedBy     = "$($User ?? $Headers.'x-ms-client-principal-name' ?? 'CIPP')"
-            tenantCount   = $CustomerIds.Count
-            sopUrl        = "$($Settings.sopUrl)"
-            schemaVersion = 1
-        }
+        $Started = Start-ContractReviewRun -CompareDate $CompareDate -StartedBy "$($User ?? $Headers.'x-ms-client-principal-name' ?? 'CIPP')"
+        $RunId = $Started.RunId
+        $CompareLabel = $Started.CompareDate
 
-        $CategoryIds = @(foreach ($Id in @("$($Settings.ciCategoryIds)" -split '[,\s]+')) { if ($Id -as [long]) { [long]$Id } })
-        # N-central device classes counted as workstations: a list, or one comma-separated string.
-        $DeviceClasses = @(foreach ($Value in @($Settings.ncentralDeviceClasses)) { foreach ($Class in "$Value" -split ',') { if ($Class.Trim()) { $Class.Trim() } } })
-        if (-not $DeviceClasses.Count) { $DeviceClasses = @('Workstations - Windows', 'Laptop - Windows') }
-        $Ncentral = [pscustomobject]@{
-            Enabled       = $Config.NCentral.Enabled -eq $true
-            ApiHost       = "$($Config.NCentral.ApiHost)"
-            DeviceClasses = $DeviceClasses
-        }
-        $Batch = @(
-            foreach ($CustomerId in $CustomerIds) {
-                [pscustomobject]@{
-                    FunctionName = 'ContractReviewTenant'
-                    RunId        = $RunId
-                    CustomerId   = $CustomerId
-                    CompareDate  = $CompareLabel
-                    Today        = $TodayLabel
-                    CategoryIds  = $CategoryIds
-                    Ncentral     = $Ncentral
-                }
-            }
-            [pscustomobject]@{
-                FunctionName = 'ContractReviewLicenses'
-                RunId        = $RunId
-                LicenseNotes = @(foreach ($Note in @($Settings.licenseNotes)) { if ($Note.match) { @{ match = "$($Note.match)"; note = "$($Note.note)" } } })
-            }
-        )
-        $null = Start-CIPPOrchestrator -InputObject ([pscustomobject]@{
-                OrchestratorName = "ContractReview_$RunId"
-                Batch            = $Batch
-                SkipLog          = $true
-                PostExecution    = @{
-                    FunctionName = 'ContractReviewFinish'
-                    Parameters   = @{ RunId = $RunId; CustomerIds = @($CustomerIds) }
-                }
-            })
-
-        $Message = "Started a contract review of $($CustomerIds.Count) linked tenants and the licenses of every tenant, comparing contract units as of $CompareLabel."
+        $Message = "Started a contract review of $($Started.TenantCount) linked tenants and the licenses of every tenant, comparing contract units as of $CompareLabel."
         Write-LogMessage -headers $Headers -API $APIName -tenant 'none' -message $Message -sev Info
         $StatusCode = [HttpStatusCode]::Accepted
         $Body = @{ Results = $Message; runId = $RunId }
     } catch {
         $ErrorMessage = Get-CippException -Exception $_
         Write-LogMessage -headers $Headers -API $APIName -tenant 'none' -message "Starting a contract review failed: $($ErrorMessage.NormalizedError)" -sev Error -LogData $ErrorMessage
-        if ($RunId) {
-            try { Add-CIPPAzDataTableEntity @RunTable -OperationType UpsertMerge -Entity @{ PartitionKey = 'run'; RowKey = $RunId; state = 'Failed'; error = "$($ErrorMessage.NormalizedError)" } } catch { $null = $_ }
-        }
         $StatusCode = Get-CippErrorStatusCode -ErrorRecord $_
         $Body = @{ Results = "Starting a contract review failed: $($ErrorMessage.NormalizedError)" }
     }
