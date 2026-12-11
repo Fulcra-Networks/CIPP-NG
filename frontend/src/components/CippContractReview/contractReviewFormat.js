@@ -124,3 +124,75 @@ export const acknowledgementText = (finding) => {
     ? by
     : `No longer applies, because the finding changed or came back. Earlier reason: ${by}`
 }
+
+// What is wrong with the scheduler tasks that run the monthly review, in plain words.
+export const scheduleProblems = (tasks) => {
+  const list = tasks ?? []
+  const problems = []
+  if (list.some((task) => task.multiTenant)) {
+    problems.push(
+      'A task is set to All Tenants or a tenant group. It does not review anything: edit it in the scheduler and choose one tenant.'
+    )
+  }
+  if (list.some((task) => !task.multiTenant && task.recurrence !== '1d')) {
+    problems.push(
+      'A task does not repeat every day, so the review can start days after the review day. Set it to repeat every 1 day.'
+    )
+  }
+  if (list.length > 1) {
+    problems.push(
+      'There is more than one task. Only one review runs each month, so delete the extra task in the scheduler.'
+    )
+  }
+  if (list.some((task) => task.disabled)) {
+    problems.push('A task is disabled, so it does not run.')
+  }
+  return problems
+}
+
+// Sub-issue types that belong to the chosen issue type.
+export const subIssueOptions = (subIssueTypes, issueType) => {
+  const parent = issueType?.value ?? issueType
+  if (!parent) return []
+  return (subIssueTypes ?? [])
+    .filter((item) => `${item.parent}` === `${parent}`)
+    .map((item) => ({ label: item.label, value: `${item.value}` }))
+}
+
+const option = (value, label) =>
+  value ? { value, label: label || value } : null
+
+export const toScheduleForm = (schedule) => ({
+  dayOfMonth: schedule?.dayOfMonth ?? 20,
+  ticketCompany: option(
+    schedule?.ticket?.companyId,
+    schedule?.ticket?.companyName
+  ),
+  ticketQueue: option(schedule?.ticket?.queueId, schedule?.ticket?.queueName),
+  ticketIssueType: option(
+    schedule?.ticket?.issueTypeId,
+    schedule?.ticket?.issueTypeName
+  ),
+  ticketSubIssueType: option(
+    schedule?.ticket?.subIssueTypeId,
+    schedule?.ticket?.subIssueName
+  ),
+  ticketPriority: option(
+    schedule?.ticket?.priority,
+    schedule?.ticket?.priorityName
+  ),
+  ticketTitlePrefix: schedule?.ticket?.titlePrefix ?? '',
+})
+
+export const toScheduleBody = (form) => ({
+  Action: 'SaveSettings',
+  dayOfMonth: Number(form.dayOfMonth),
+  ticketCompany: form.ticketCompany ?? null,
+  ticketQueue: form.ticketQueue ?? null,
+  ticketIssueType: form.ticketIssueType ?? null,
+  ticketSubIssueType: form.ticketIssueType
+    ? (form.ticketSubIssueType ?? null)
+    : null,
+  ticketPriority: form.ticketPriority ?? null,
+  ticketTitlePrefix: form.ticketTitlePrefix ?? '',
+})

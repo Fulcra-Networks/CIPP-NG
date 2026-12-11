@@ -19,6 +19,7 @@ import { CippFormComponent } from '../../../components/CippComponents/CippFormCo
 import { CippFormInputArray } from '../../../components/CippComponents/CippFormInputArray'
 import { ContractReviewCategoryField } from '../../../components/CippContractReview/ContractReviewCategoryField'
 import { ContractReviewChipField } from '../../../components/CippContractReview/ContractReviewChipField'
+import { CippContractReviewSchedule } from '../../../components/CippContractReview/CippContractReviewSchedule'
 import tabOptions from './tabOptions.json'
 
 const defaultDeviceClasses = ['Workstations - Windows', 'Laptop - Windows']
@@ -121,7 +122,7 @@ const Page = () => {
   const loaded = settings.isSuccess && settings.isFetchedAfterMount
 
   return (
-    <Box sx={{ py: 2 }}>
+    <Stack spacing={3} sx={{ py: 2 }}>
       <Card>
         <CardHeader
           title="Contract Review settings"
@@ -146,7 +147,8 @@ const Page = () => {
           </CardContent>
         )}
       </Card>
-    </Box>
+      <CippContractReviewSchedule />
+    </Stack>
   )
 }
 

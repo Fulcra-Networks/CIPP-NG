@@ -2223,3 +2223,311 @@ Describe 'Autotask query shapes' {
         @(($Filter | Where-Object field -EQ 'configurationItemCategoryID').value) | Should -Be @(7)
     }
 }
+
+Describe 'Scheduled contract review' {
+    BeforeAll {
+        function New-AutotaskAPIResource { [CmdletBinding()] param($Resource, $Body) }
+        function Get-CIPPHostname { param($Headers) }
+        function Get-NormalizedError { param($Message) $Message }
+        function Add-CIPPScheduledTask { param($Task, $Hidden, $Headers) }
+        function Get-AutotaskCompanies { param($queryObj) }
+
+        function Invoke-Check {
+            param([string]$Now, [int]$Day = 20, [string]$TaskId)
+            Invoke-ContractReviewScheduledCheck -DayOfMonth $Day -TaskId $TaskId -Now ([datetime]::ParseExact($Now, 'yyyy-MM-dd HH:mm', $null))
+        }
+    }
+
+    BeforeEach {
+        $script:Written = [System.Collections.Generic.List[object]]::new()
+        $script:Claim = $null
+        $script:Run = $null
+        $script:Running = @()
+        $script:Task = $null
+        Mock Write-LogMessage {}
+        Mock Add-CIPPAzDataTableEntity { foreach ($Row in @($Entity)) { $script:Written.Add([pscustomobject]@{ Row = $Row; OperationType = $OperationType }) } }
+        Mock Get-CIPPAzDataTableEntity {
+            if ($Filter -like "*PartitionKey eq 'schedule'*") { $script:Claim }
+            elseif ($Filter -like "*state eq 'Running'*") { $script:Running }
+            elseif ($Filter -like "*PartitionKey eq 'run' and RowKey eq*") { $script:Run }
+            elseif ($Filter -like "*PartitionKey eq 'ScheduledTask'*") { $script:Task }
+        }
+        Mock Start-ContractReviewRun { [pscustomobject]@{ RunId = '2510000000000000100'; TenantCount = 3; CompareDate = $CompareDate.ToString('yyyy-MM-dd') } }
+        Mock New-ContractReviewTicket { 'Raised Autotask ticket T1 (id 1).' }
+    }
+
+    It 'does nothing before the review day, and says when the review runs' {
+        Invoke-Check -Now '2030-03-10 14:00' | Should -Be 'Not due: the next contract review runs on 2030-03-20.'
+        Should -Invoke Start-ContractReviewRun -Times 0
+        $script:Written.Count | Should -Be 0
+    }
+
+    It 'claims the month and starts a scheduled review on the review day' {
+        $Result = Invoke-Check -Now '2030-03-20 14:00'
+        $Result | Should -Match 'Started this month''s contract review of 3 linked tenants'
+        $Claim = $script:Written.Where({ $_.Row.PartitionKey -eq 'schedule' })[0]
+        $Claim.Row.RowKey | Should -Be '2030-03'
+        $Claim.OperationType | Should -Be 'Add'
+        Should -Invoke Start-ContractReviewRun -Times 1 -ParameterFilter { $Trigger -eq 'Scheduled' -and $ScheduleMonth -eq '2030-03' -and $CompareDate -eq [datetime]'2030-04-01' }
+        $script:Written.Where({ $_.Row.runId -eq '2510000000000000100' }).Count | Should -Be 1
+    }
+
+    It 'catches up at the first check after a missed review day' {
+        Invoke-Check -Now '2030-03-27 14:00' | Should -Match '^Started'
+    }
+
+    It 'runs on the last day of a month shorter than the review day' -ForEach @(
+        @{ Now = '2030-02-27 14:00'; Day = 31; Expected = 'Not due: the next contract review runs on 2030-02-28.' }
+        @{ Now = '2030-02-28 14:00'; Day = 31; Expected = 'Started*' }
+        @{ Now = '2032-02-28 14:00'; Day = 30; Expected = 'Not due: the next contract review runs on 2032-02-29.' }
+        @{ Now = '2032-02-29 14:00'; Day = 30; Expected = 'Started*' }
+        @{ Now = '2030-04-30 14:00'; Day = 31; Expected = 'Started*' }
+    ) {
+        Invoke-Check -Now $Now -Day $Day | Should -BeLike $Expected
+    }
+
+    It 'does not start a second review in a month that already had one' {
+        $script:Claim = [pscustomobject]@{ PartitionKey = 'schedule'; RowKey = '2030-03'; runId = '2510000000000000100'; claimedAt = '2030-03-31T14:00:00Z' }
+        $script:Run = [pscustomobject]@{ PartitionKey = 'run'; RowKey = '2510000000000000100'; state = 'Complete'; startedAt = '2030-03-31T14:00:00Z' }
+        Invoke-Check -Now '2030-03-31 14:00' -Day 31 | Should -Be 'Already reviewed this month (run 2510000000000000100). The next contract review runs on 2030-04-30.'
+        Should -Invoke Start-ContractReviewRun -Times 0
+    }
+
+    It 'leaves a review that is still running alone' {
+        $script:Claim = [pscustomobject]@{ PartitionKey = 'schedule'; RowKey = '2030-03'; runId = '2510000000000000100' }
+        $script:Run = [pscustomobject]@{ PartitionKey = 'run'; RowKey = '2510000000000000100'; state = 'Running'; startedAt = '2030-03-20T13:00:00Z' }
+        Invoke-Check -Now '2030-03-20 15:00' | Should -Match 'is still running'
+        Should -Invoke New-ContractReviewTicket -Times 0
+        Should -Invoke Start-ContractReviewRun -Times 0
+    }
+
+    It 'raises one ticket for a review stuck for more than 6 hours, and none after that' {
+        $script:Claim = [pscustomobject]@{ PartitionKey = 'schedule'; RowKey = '2030-03'; runId = '2510000000000000100' }
+        $script:Run = [pscustomobject]@{ PartitionKey = 'run'; RowKey = '2510000000000000100'; state = 'Running'; startedAt = '2030-03-20T05:00:00Z' }
+        Invoke-Check -Now '2030-03-20 14:00' | Should -Match 'did not finish'
+        Should -Invoke New-ContractReviewTicket -Times 1 -ParameterFilter { $RunId -eq '2510000000000000100' -and $Failure -like '*6 hours*' }
+        $script:Written.Where({ $_.Row.failureTicket }).Count | Should -Be 1
+        $script:Written.Where({ $_.Row.state -eq 'Failed' }).Count | Should -Be 1
+
+        $script:Claim | Add-Member -NotePropertyName failureTicket -NotePropertyValue 'Raised Autotask ticket T1 (id 1).'
+        Invoke-Check -Now '2030-03-21 14:00' | Should -Match 'a ticket was raised'
+        Should -Invoke New-ContractReviewTicket -Times 1
+        Should -Invoke Start-ContractReviewRun -Times 0
+    }
+
+    It 'does not start when another check claimed the month first' {
+        Mock Add-CIPPAzDataTableEntity { if ($OperationType -eq 'Add') { $script:Claim = [pscustomobject]@{ RowKey = '2030-03' }; throw 'EntityAlreadyExists' } }
+        Invoke-Check -Now '2030-03-20 14:00' | Should -Match 'another check already started'
+        Should -Invoke Start-ContractReviewRun -Times 0
+    }
+
+    It 'waits while a review someone started by hand is running' {
+        $script:Running = @([pscustomobject]@{ PartitionKey = 'run'; RowKey = '1'; startedBy = 'tech@example.com' })
+        Invoke-Check -Now '2030-03-20 14:00' | Should -Match 'started by tech@example.com is still running'
+        $script:Written.Count | Should -Be 0
+    }
+
+    It 'raises a ticket when the review cannot start' {
+        Mock Start-ContractReviewRun { throw 'The table is not reachable.' }
+        Invoke-Check -Now '2030-03-20 14:00' | Should -Match 'could not start: The table is not reachable'
+        Should -Invoke New-ContractReviewTicket -Times 1 -ParameterFilter { $Failure -like '*could not start*' }
+        $script:Written.Where({ $_.Row.failureTicket }).Count | Should -Be 1
+    }
+
+    It 'refuses to run as part of an All Tenants or tenant group task' -ForEach @(
+        @{ Task = [pscustomobject]@{ RowKey = 't1'; Tenant = 'AllTenants' } }
+        @{ Task = [pscustomobject]@{ RowKey = 't1'; Tenant = 'contoso.onmicrosoft.com'; TenantGroup = '{"value":"g1"}' } }
+    ) {
+        $script:Task = $Task
+        Invoke-Check -Now '2030-03-20 14:00' -TaskId 't1' | Should -Match '^Not run: this task is set to All Tenants or a tenant group'
+        $script:Written.Count | Should -Be 0
+        Should -Invoke Start-ContractReviewRun -Times 0
+    }
+
+    It 'runs from a single-tenant task' {
+        $script:Task = [pscustomobject]@{ RowKey = 't1'; Tenant = 'contoso.onmicrosoft.com' }
+        Invoke-Check -Now '2030-03-20 14:00' -TaskId 't1' | Should -Match '^Started'
+    }
+
+    It 'the scheduler command uses the review day from the settings and always returns a result' {
+        Mock Invoke-ContractReviewScheduledCheck { "day $DayOfMonth" }
+        Mock Get-CIPPAzDataTableEntity { [pscustomobject]@{ config = '{"ContractReview":{"scheduleDayOfMonth":5}}' } }
+        Invoke-ContractReviewScheduledRun -TenantFilter 'contoso.onmicrosoft.com' | Should -Be 'day 5'
+        Invoke-ContractReviewScheduledRun -DayOfMonth 9 | Should -Be 'day 9'
+        Mock Get-CIPPAzDataTableEntity { }
+        Invoke-ContractReviewScheduledRun | Should -Be 'day 20'
+        Mock Invoke-ContractReviewScheduledCheck { throw 'boom' }
+        Invoke-ContractReviewScheduledRun | Should -Be 'The scheduled contract review check failed: boom'
+    }
+}
+
+Describe 'Contract Review ticket' {
+    BeforeAll {
+        function Get-AutotaskAPIResource { [CmdletBinding()] param($Resource, $SearchQuery, $ID) }
+        function New-AutotaskAPIResource { [CmdletBinding()] param($Resource, $Body) }
+        function Get-CIPPHostname { param($Headers) }
+        function Get-NormalizedError { param($Message) $Message }
+        $script:TicketSettings = [pscustomobject]@{ ticketCompanyId = '0'; ticketQueueId = '40'; ticketIssueTypeId = '71'; ticketSubIssueTypeId = '701'; ticketTitlePrefix = '' }
+    }
+
+    BeforeEach {
+        Mock Write-LogMessage {}
+        Mock Get-AutotaskToken {}
+        Mock Get-CIPPHostname { 'cipp.example.com' }
+        Mock New-AutotaskAPIResource { $script:Sent = $Body; [pscustomobject]@{ itemId = 77 } }
+        Mock Get-AutotaskAPIResource { [pscustomobject]@{ ticketNumber = 'T20300320.0001' } }
+        Mock Get-AutotaskTicketFieldPicklists { [pscustomobject]@{ name = 'priority'; picklistValues = @([pscustomobject]@{ value = 1; isActive = $true; isDefaultValue = $false }; [pscustomobject]@{ value = 2; isActive = $true; isDefaultValue = $true }) } }
+        Mock Get-CIPPAzDataTableEntity { [pscustomobject]@{ PartitionKey = 'run'; RowKey = '2510000000000000100'; compareDate = '2030-04-01'; tenantCount = 3; scheduleMonth = '2030-03' } }
+        Mock Get-ContractReviewRunSummary {
+            [pscustomobject]@{
+                PreviousRunAt = '2030-02-20T14:00:00Z'
+                ByStatus      = [ordered]@{ Mismatch = 2; Review = 5; Error = 1; Info = 1; OK = 10 }
+                Changes       = [ordered]@{ New = 3; 'Still open' = 4; Resolved = 2; 'Not checked' = 0 }
+                Acknowledged  = 1
+                Errors        = @('Contoso Ltd: Review failed')
+            }
+        }
+        $script:Sent = $null
+    }
+
+    It 'raises nothing until a company and queue are chosen' {
+        New-ContractReviewTicket -RunId '2510000000000000100' -Settings ([pscustomobject]@{ ticketCompanyId = '' }) | Should -BeLike 'No ticket raised*'
+        Should -Invoke New-AutotaskAPIResource -Times 0
+    }
+
+    It 'raises the summary ticket with the counts and a link to the run' {
+        New-ContractReviewTicket -RunId '2510000000000000100' -Settings $script:TicketSettings | Should -Be 'Raised Autotask ticket T20300320.0001 (id 77).'
+        $script:Sent.CompanyID | Should -Be 0
+        $script:Sent.QueueID | Should -Be 40
+        $script:Sent.IssueType | Should -Be 71
+        $script:Sent.SubIssueType | Should -Be 701
+        $script:Sent.Status | Should -Be 1
+        $script:Sent.Priority | Should -Be 2
+        $script:Sent.Title | Should -Be 'Contract Review 2030-03: 3 new, 7 open, 1 errors'
+        $script:Sent.Description | Should -Match 'Resolved: 2'
+        $script:Sent.Description | Should -Match 'Acknowledged \(hidden until they change\): 1'
+        $script:Sent.Description | Should -Match 'Contoso Ltd: Review failed'
+        $script:Sent.Description | Should -Match ([regex]::Escape('https://cipp.example.com/tools/contract-review/run?runId=2510000000000000100'))
+    }
+
+    It 'keeps the description and title within the Autotask limits' {
+        Mock Get-ContractReviewRunSummary {
+            [pscustomobject]@{ PreviousRunAt = ''; ByStatus = [ordered]@{ Error = 500 }; Changes = [ordered]@{ New = 0; 'Still open' = 0 }; Acknowledged = 0; Errors = @(1..500 | ForEach-Object { 'X' * 300 }) }
+        }
+        $Settings = [pscustomobject]@{ ticketCompanyId = '0'; ticketQueueId = '40'; ticketPriority = '1'; ticketTitlePrefix = ('P' * 300) }
+        $null = New-ContractReviewTicket -RunId '2510000000000000100' -Settings $Settings
+        $script:Sent.Description.Length | Should -BeLessOrEqual 8000
+        $script:Sent.Title.Length | Should -BeLessOrEqual 255
+        $script:Sent.Priority | Should -Be 1
+        Should -Invoke Get-AutotaskTicketFieldPicklists -Times 0
+    }
+
+    It 'says when the review did not finish' {
+        $null = New-ContractReviewTicket -RunId '2510000000000000100' -Failure 'It was still running after 6 hours.' -Settings $script:TicketSettings
+        $script:Sent.Title | Should -Be 'Contract Review 2030-03: the scheduled review did not finish'
+        $script:Sent.Description | Should -Match 'still running after 6 hours'
+        Should -Invoke Get-ContractReviewRunSummary -Times 0
+    }
+
+    It 'returns the Autotask error instead of throwing' {
+        Mock New-AutotaskAPIResource { throw 'Queue is not valid.' }
+        New-ContractReviewTicket -Test -Settings $script:TicketSettings | Should -Be 'Failed to raise the Autotask ticket: Queue is not valid.'
+    }
+
+    It 'a scheduled run raises its ticket once when it finishes; a run started by hand does not' -ForEach @(
+        @{ Trigger = 'Scheduled'; TicketResult = ''; Expected = 1 }
+        @{ Trigger = 'Scheduled'; TicketResult = 'Raised Autotask ticket T1 (id 1).'; Expected = 0 }
+        @{ Trigger = 'Manual'; TicketResult = ''; Expected = 0 }
+    ) {
+        Mock Get-CIPPDbItem {}
+        Mock Add-CIPPAzDataTableEntity {}
+        Mock New-ContractReviewTicket { 'Raised Autotask ticket T1 (id 1).' }
+        Mock Get-CIPPAzDataTableEntity {
+            if ($Filter -like "*RowKey eq '9'*") { [pscustomobject]@{ PartitionKey = 'run'; RowKey = '9'; trigger = $Trigger; ticketResult = $TicketResult } }
+            elseif ($Filter -like "*PartitionKey eq '9'*") { [pscustomobject]@{ section = 'License Review'; status = 'OK' } }
+        }
+        Push-ContractReviewFinish -Item ([pscustomobject]@{ Parameters = [pscustomobject]@{ RunId = '9'; CustomerIds = @() } })
+        Should -Invoke New-ContractReviewTicket -Times $Expected
+    }
+}
+
+Describe 'Contract Review schedule endpoint' {
+    BeforeAll {
+        function Add-CIPPScheduledTask { param($Task, $Hidden, $Headers) }
+    }
+
+    BeforeEach {
+        Mock Write-LogMessage {}
+        Mock Get-Tenants { [pscustomobject]@{ customerId = $script:TenantId; defaultDomainName = $script:Domain } }
+        Mock Get-CIPPAzDataTableEntity {}
+        Mock Add-CIPPScheduledTask { $script:Created = $Task; 'Successfully added task: Contract Review (monthly).' }
+        Mock Set-ContractReviewSettings { $script:Saved = $Settings }
+        $script:Created = $null
+    }
+
+    It 'creates one daily task on the chosen tenant' {
+        $Response = Invoke-ExecContractReviewSchedule -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Body = [pscustomobject]@{ Action = 'CreateSchedule'; tenantFilter = [pscustomobject]@{ value = $script:Domain; label = 'Contoso' } } })
+        $Response.StatusCode | Should -Be 200
+        $script:Created.Command.value | Should -Be 'Invoke-ContractReviewScheduledRun'
+        $script:Created.Recurrence | Should -Be '1d'
+        $script:Created.TenantFilter | Should -Be $script:Domain
+        Should -Invoke Add-CIPPScheduledTask -Times 1 -ParameterFilter { $Hidden -eq $false }
+    }
+
+    It 'refuses All Tenants and tenant groups' -ForEach @(
+        @{ Tenant = 'AllTenants' }
+        @{ Tenant = [pscustomobject]@{ value = 'g1'; type = 'Group' } }
+        @{ Tenant = '' }
+    ) {
+        $Response = Invoke-ExecContractReviewSchedule -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Body = [pscustomobject]@{ Action = 'CreateSchedule'; tenantFilter = $Tenant } })
+        $Response.StatusCode | Should -Be 400
+        Should -Invoke Add-CIPPScheduledTask -Times 0
+    }
+
+    It 'refuses a second task' {
+        Mock Get-CIPPAzDataTableEntity { [pscustomobject]@{ PartitionKey = 'ScheduledTask'; RowKey = 't1'; Name = 'Contract Review (monthly)' } }
+        $Response = Invoke-ExecContractReviewSchedule -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Body = [pscustomobject]@{ Action = 'CreateSchedule'; tenantFilter = $script:Domain } })
+        $Response.StatusCode | Should -Be 400
+        Should -Invoke Add-CIPPScheduledTask -Times 0
+    }
+
+    It 'saves the review day and the ticket ids and names' {
+        $Body = [pscustomobject]@{
+            Action             = 'SaveSettings'
+            dayOfMonth         = 20
+            ticketCompany      = [pscustomobject]@{ value = '0'; label = 'Our company' }
+            ticketQueue        = [pscustomobject]@{ value = '40'; label = 'Front desk' }
+            ticketIssueType    = [pscustomobject]@{ value = '71'; label = 'Admin' }
+            ticketSubIssueType = [pscustomobject]@{ value = '701'; label = 'Billing' }
+            ticketPriority     = [pscustomobject]@{ value = '2'; label = 'Normal' }
+            ticketTitlePrefix  = ' [Billing] '
+        }
+        (Invoke-ExecContractReviewSchedule -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Body = $Body })).StatusCode | Should -Be 200
+        $script:Saved.scheduleDayOfMonth | Should -Be 20
+        $script:Saved.ticketCompanyId | Should -Be '0'
+        $script:Saved.ticketQueueName | Should -Be 'Front desk'
+        $script:Saved.ticketSubIssueTypeId | Should -Be '701'
+        $script:Saved.ticketPriority | Should -Be '2'
+        $script:Saved.ticketTitlePrefix | Should -Be '[Billing]'
+    }
+
+    It 'refuses a bad review day or a company without a queue' -ForEach @(
+        @{ Body = [pscustomobject]@{ Action = 'SaveSettings'; dayOfMonth = 32 } }
+        @{ Body = [pscustomobject]@{ Action = 'SaveSettings'; dayOfMonth = 20; ticketCompany = [pscustomobject]@{ value = '0' } } }
+        @{ Body = [pscustomobject]@{ Action = 'SaveSettings'; dayOfMonth = 20; ticketCompany = [pscustomobject]@{ value = '0' }; ticketQueue = [pscustomobject]@{ value = '40' } } }
+        @{ Body = [pscustomobject]@{ Action = 'SaveSettings'; dayOfMonth = 20; ticketQueue = [pscustomobject]@{ value = 'Front desk' } } }
+        @{ Body = [pscustomobject]@{ Action = 'Delete' } }
+    ) {
+        (Invoke-ExecContractReviewSchedule -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Body = $Body })).StatusCode | Should -Be 400
+        Should -Invoke Set-ContractReviewSettings -Times 0
+    }
+
+    It 'the test ticket reports missing settings as a bad request' {
+        Mock New-ContractReviewTicket { 'No ticket raised: choose the Autotask company and queue for the ticket on the Contract Review Settings tab.' }
+        (Invoke-ExecContractReviewSchedule -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Body = [pscustomobject]@{ Action = 'TestTicket' } })).StatusCode | Should -Be 400
+        Mock New-ContractReviewTicket { 'Raised Autotask ticket T1 (id 1).' }
+        $Response = Invoke-ExecContractReviewSchedule -Request ([pscustomobject]@{ Params = @{}; Headers = @{}; Body = [pscustomobject]@{ Action = 'TestTicket' } })
+        $Response.StatusCode | Should -Be 200
+        $Response.Body.Results | Should -Be 'Raised Autotask ticket T1 (id 1).'
+    }
+}
