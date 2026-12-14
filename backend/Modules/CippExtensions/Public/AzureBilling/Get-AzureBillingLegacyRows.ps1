@@ -19,5 +19,13 @@ function Get-AzureBillingLegacyRows {
         'RawCharges' { 'AzureBillingRawCharges' }
     }
     $Context = Get-CIPPTable -TableName $TableName
-    if ($Filter) { Get-CIPPAzDataTableEntity @Context -Filter $Filter } else { Get-CIPPAzDataTableEntity @Context }
+    $Rows = if ($Filter) { Get-CIPPAzDataTableEntity @Context -Filter $Filter } else { Get-CIPPAzDataTableEntity @Context }
+    # The old tool stored text that is valid base64 (resource groups such as INTERNAL or IOTC) as binary.
+    # Encoding the bytes again gives back the original text. The old tables are small, so walking each row is fine.
+    foreach ($Row in $Rows) {
+        foreach ($Field in @($Row.PSObject.Properties)) {
+            if ($Field.Value -is [byte[]]) { $Field.Value = [System.Convert]::ToBase64String($Field.Value) }
+        }
+        $Row
+    }
 }
