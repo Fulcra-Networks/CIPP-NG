@@ -27,7 +27,7 @@ function Get-NcentralToken {
     if ([uri]::CheckHostName($ApiHost) -ne [System.UriHostNameType]::Dns) {
         throw [System.ArgumentException]::new('The N-central server address must be a host name such as server.example.com, without https:// or a path.')
     }
-    $Jwt = Get-ExtensionAPIKey -Extension 'NCentral'
+    $Jwt = Get-ExtensionAPIKey -Extension 'NCentral' -Address $ApiHost
     if (-not $Jwt) {
         throw 'N-central API token not found. Enter it under Settings > Integrations > N-able N-central.'
     }

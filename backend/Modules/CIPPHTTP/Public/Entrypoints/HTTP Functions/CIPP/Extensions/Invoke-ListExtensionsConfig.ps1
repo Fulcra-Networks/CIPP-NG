@@ -27,7 +27,7 @@ function Invoke-ListExtensionsConfig {
                     }
                 }
             }
-            $SecretFields = @{ PWPush = 'DefaultPassphrase'; Sherweb = 'SubscriptionKey'; Gradient = 'VendorKey' }
+            $SecretFields = @{ PWPush = 'DefaultPassphrase'; Sherweb = 'SubscriptionKey'; Gradient = 'VendorKey'; AzureBilling = 'APIAuthKey' }
             foreach ($Extension in $SecretFields.Keys) {
                 $Field = $SecretFields[$Extension]
                 if ($Body.$Extension.$Field) { $Body.$Extension.$Field = 'SentToKeyVault' }

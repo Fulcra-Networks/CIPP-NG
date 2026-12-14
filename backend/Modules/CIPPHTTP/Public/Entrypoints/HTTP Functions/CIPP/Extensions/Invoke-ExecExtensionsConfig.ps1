@@ -172,6 +172,9 @@ function Invoke-ExecExtensionsConfig {
         }
 
         # The property name becomes the stored secret's name, so only the extensions the settings form posts may store one.
+        # The settings page shows the Arrow key as the marker, so a key still held in the settings row moves to the key store.
+        $StoredArrowAuthKey = "$($StoredConfig.AzureBilling.APIAuthKey)"
+        if ($ArrowAuthKey -eq 'SentToKeyVault' -and $StoredArrowAuthKey -and $StoredArrowAuthKey -ne 'SentToKeyVault') { $ArrowAuthKey = $StoredArrowAuthKey }
         if ($ArrowAuthKey -and $ArrowAuthKey -ne 'SentToKeyVault') {
             $null = Set-ExtensionAPIKey -Extension 'AzureBillingKey' -APIKey $ArrowAuthKey
             $Body.AzureBilling.APIAuthKey = 'SentToKeyVault'

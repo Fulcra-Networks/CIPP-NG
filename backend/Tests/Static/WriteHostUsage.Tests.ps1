@@ -3,7 +3,7 @@
 BeforeAll {
     $BackendRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSCommandPath))
     $script:ModulesRoot = Join-Path $BackendRoot 'Modules'
-    $script:Vendored = 'MicrosoftTeams|AzBobbyTables|DNSHealth|HuduAPI'
+    $script:Vendored = 'MicrosoftTeams|AzBobbyTables|DNSHealth|HuduAPI|AutotaskAPI'
 }
 
 Describe 'Write-Host' {

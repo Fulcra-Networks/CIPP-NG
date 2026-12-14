@@ -565,6 +565,24 @@ Describe 'Passphrase and key settings are stored as secrets' {
         ($script:Logs | ConvertTo-Json -Depth 6) | Should -Not -Match 'placeholder-value-1'
     }
 
+    It 'moves an Arrow API key still held in the settings to the key store when the marker is posted' {
+        $script:StoredConfig = @{ AzureBilling = @{ Enabled = $true; APIHost = 'https://arrow.contoso.com'; APIAuthKey = 'placeholder-value-1' } }
+        $null = & $script:Save @{ AzureBilling = [PSCustomObject]@{ Enabled = $true; APIHost = 'https://arrow.contoso.com'; APIAuthKey = 'SentToKeyVault' } }
+
+        $script:KeyValues['AzureBillingKey'] | Should -Be 'placeholder-value-1'
+        $script:SavedConfig.AzureBilling.APIAuthKey | Should -Be 'SentToKeyVault'
+        ($script:Logs | ConvertTo-Json -Depth 6) | Should -Not -Match 'placeholder-value-1'
+    }
+
+    It 'does not move a stored Arrow API key to a changed Arrow address' {
+        $script:StoredConfig = @{ AzureBilling = @{ Enabled = $true; APIHost = 'https://arrow.contoso.com'; APIAuthKey = 'placeholder-value-1' } }
+        $Output = & $script:Save @{ AzureBilling = [PSCustomObject]@{ Enabled = $true; APIHost = 'https://attacker.invalid'; APIAuthKey = 'SentToKeyVault' } }
+
+        @($Output)[-1].StatusCode | Should -Be 400
+        $script:SavedConfig | Should -BeNullOrEmpty
+        $script:KeyWrites.Count | Should -Be 0
+    }
+
     It 'writes nothing to the key store when the stored marker is posted as <Name>' -ForEach @(
         @{ Name = 'the marker'; Posted = 'SentToKeyVault'; Removed = @() }
         @{ Name = 'blank'; Posted = ''; Removed = @('PWPushDefaultPassphrase') }
