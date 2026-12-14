@@ -1036,6 +1036,35 @@ Describe 'Azure Billing history protection (D-043)' {
     }
 }
 
+Describe 'Get-AzureBillingLegacyRows' {
+    It 'returns text the old tool stored as binary as the original text' {
+        Mock Get-CIPPAzDataTableEntity {
+            [pscustomobject]@{ PartitionKey = '2026-10'; RowKey = 'XSP1 - INTERNAL'; licenseRef = 'XSP1'; group = [System.Convert]::FromBase64String('INTERNAL'); totalCustomer = 1.5 }
+            [pscustomobject]@{ PartitionKey = '2026-10'; RowKey = 'XSP1 - rg-web'; licenseRef = 'XSP1'; group = 'rg-web'; totalCustomer = 2.5 }
+        }
+
+        $Rows = @(Get-AzureBillingLegacyRows -Table RawCharges -Filter "PartitionKey eq '2026-10'")
+
+        $Rows.Count | Should -Be 2
+        $Rows[0].group | Should -BeOfType [string]
+        $Rows[0].group | Should -BeExactly 'INTERNAL'
+        $Rows[1].group | Should -BeExactly 'rg-web'
+        $Rows[0].totalCustomer | Should -Be 1.5
+    }
+
+    It 'lets the review flag new resource groups when last month has binary groups' {
+        Mock Get-CIPPAzDataTableEntity {
+            if ($Filter -eq "PartitionKey eq '2026-10'" -and $Context -eq 'AzureBillingRawCharges') {
+                [pscustomobject]@{ PartitionKey = '2026-10'; RowKey = 'XSP1 - IOTC'; licenseRef = 'XSP1'; group = [System.Convert]::FromBase64String('IOTC') }
+            }
+        }
+        Mock Get-AzureBillingMappedCharges { @() }
+
+        { Get-AzureBillingSendCharges -Month '2026-11' -FlagNew } | Should -Not -Throw
+        Should -Invoke Get-AzureBillingMappedCharges -Times 1 -ParameterFilter { $PreviousGroups.Contains('XSP1|IOTC') }
+    }
+}
+
 Describe 'Get-AzureBillingPrice' {
     It 'recovers a tax on the price exactly' {
         foreach ($Pct in 5, 10, 11.5, 20) {
