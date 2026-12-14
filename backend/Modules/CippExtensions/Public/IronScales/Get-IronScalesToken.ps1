@@ -20,7 +20,7 @@ function Get-IronScalesToken {
     if (-not "$($Configuration.ApiHost)".Trim()) {
         throw 'IronScales is not configured: set the API base URL under Settings > Integrations > IronScales.'
     }
-    $Key = Get-ExtensionAPIKey -Extension 'IronScales'
+    $Key = Get-ExtensionAPIKey -Extension 'IronScales' -Address "$($Configuration.ApiHost)".Trim().TrimEnd('/')
     if (-not $Key) {
         throw 'IronScales API key not found. Enter it under Settings > Integrations > IronScales.'
     }

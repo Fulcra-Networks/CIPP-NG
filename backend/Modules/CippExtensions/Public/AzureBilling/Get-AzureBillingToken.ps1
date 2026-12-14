@@ -21,8 +21,9 @@ function Get-AzureBillingToken {
     if (-not "$($Configuration.APIHost)".Trim()) {
         throw [System.ArgumentException]::new('Azure Billing is not configured: set the Arrow API host under Settings > Integrations > Arrow Azure Billing.')
     }
-    $Key = Get-ExtensionAPIKey -Extension 'AzureBillingKey'
-    $Secret = Get-ExtensionAPIKey -Extension 'AzureBilling'
+    $ApiHost = "$($Configuration.APIHost)".Trim().TrimEnd('/')
+    $Key = Get-ExtensionAPIKey -Extension 'AzureBillingKey' -Address $ApiHost
+    $Secret = Get-ExtensionAPIKey -Extension 'AzureBilling' -Address $ApiHost
     if (-not $Key -or -not $Secret) {
         throw [System.ArgumentException]::new('The Arrow API key or secret is missing. Enter both under Settings > Integrations > Arrow Azure Billing.')
     }

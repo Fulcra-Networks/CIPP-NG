@@ -4,7 +4,7 @@
 BeforeAll {
     $BackendRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSCommandPath))
     $ModulesRoot = Join-Path $BackendRoot 'Modules'
-    $Vendored = 'MicrosoftTeams|AzBobbyTables|DNSHealth|HuduAPI'
+    $Vendored = 'MicrosoftTeams|AzBobbyTables|DNSHealth|HuduAPI|AutotaskAPI'
     # Inert on simple functions and valid on advanced ones, so never a silent drop worth failing on.
     [string[]]$Common = [System.Management.Automation.Cmdlet]::CommonParameters + [System.Management.Automation.Cmdlet]::OptionalCommonParameters + 'ProgressAction'
 

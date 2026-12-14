@@ -35,7 +35,8 @@ function Get-AutotaskToken {
 
     Import-Module AutotaskAPI -ErrorAction Stop
 
-    $Secret = Get-ExtensionAPIKey -Extension 'Autotask'
+    # Autotask finds the zone from the API user, so the user stands in for the address.
+    $Secret = Get-ExtensionAPIKey -Extension 'Autotask' -Address "$($Configuration.APIUser)".Trim()
     if (-not $Secret) {
         throw 'Autotask API secret not found. Enter it under Settings > Integrations > Autotask.'
     }
